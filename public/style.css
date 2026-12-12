@@ -88,6 +88,7 @@ h1 { font-size: clamp(32px, 4vw, 52px); line-height: 1; letter-spacing: -.045em;
 .uav { --status: var(--uav); }
 .unknown { --status: #647777; }
 .partial { background: transparent; border: 1px dashed var(--uav); }
+.intercept { background: transparent; border: 1px dashed #8dd7ed; }
 .map-message { left: 50%; top: 50%; transform: translate(-50%, -50%); width: max-content; max-width: 85%; text-align: center; padding: 10px 14px; border-radius: 8px; background: #161d1ef5; color: #dbe3e3; }
 .sidebar { display: flex; flex-direction: column; min-height: 0; }
 .sidebar-head { padding: 17px 15px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
@@ -109,6 +110,7 @@ h2 { font-size: 17px; letter-spacing: -.01em; }
 .leaflet-tooltip { border-color: #485758; }
 .leaflet-tooltip-top::before { border-top-color: #485758; }
 .popup-state { display: block; margin-top: 4px; color: #c4cfce; }
+.leaflet-container .telegram-post { color: var(--accent); }
 .popup-areas { margin: 5px 0 0; padding-left: 16px; }
 dialog { background: var(--panel); color: inherit; border: 1px solid var(--line); border-radius: 14px; width: min(500px, calc(100% - 36px)); padding: 22px; }
 dialog::backdrop { background: #080b0ccb; }

@@ -4,16 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#111618">
+  <meta name="telegram-alerts" content="https://air-alert-telegram.skravcuk498.workers.dev/alerts">
   <meta name="description" content="Інтерактивна мапа цивільних повітряних тривог в Україні та Росії.">
   <title>Мапа тривог · Україна та Росія</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" type="image/png" href="./icon-192.png">
   <link rel="apple-touch-icon" href="./icon-180.png">
   <link rel="stylesheet" href="./leaflet.css">
-  <link rel="stylesheet" href="./style.css?v=4">
+  <link rel="stylesheet" href="./style.css?v=5">
   <script src="./leaflet.js" defer></script>
   <script src="./regions.js" defer></script>
-  <script src="./app.js?v=4" defer></script>
+  <script src="./app.js?v=5" defer></script>
   <script src="./install.js" defer></script>
 </head>
 <body>
@@ -52,6 +53,7 @@
         <div class="legend">
           <span><i class="swatch air"></i> Повітряна / ракетна</span>
           <span><i class="swatch uav"></i> Загроза БпЛА</span>
+          <span><i class="swatch intercept"></i> Повідомлення про збиття БпЛА</span>
           <span><i class="swatch partial"></i> Тривога в частині області</span>
           <span><i class="swatch unknown"></i> Немає повідомлень або даних</span>
         </div>
@@ -79,7 +81,7 @@
     <h2 id="sources-title">Джерела даних</h2>
     <ul>
       <li>Україна — <a href="https://tryvoha.online/en/api" target="_blank" rel="noopener noreferrer">Tryvoha.online</a>. Автоматична перевірка кожні 30 секунд.</li>
-      <li>Росія — <a href="https://pulse.errata.page/en/alerts/api/" target="_blank" rel="noopener noreferrer">errata</a>, зокрема повідомлення Telegram-каналу <a href="https://t.me/radarrussiia" target="_blank" rel="noopener noreferrer">@radarrussiia</a>. У картці тривоги є час останнього повідомлення та посилання на канал, якщо джерело його надає.</li>
+      <li>Росія — публічні дописи в Telegram-каналі <a href="https://t.me/radarrussiia" target="_blank" rel="noopener noreferrer">@radarrussiia</a>. Блакитний контур означає повідомлення про збиття в регіоні за останні 30 хвилин.</li>
       <li>Межі областей — <a href="https://www.geoboundaries.org/" target="_blank" rel="noopener noreferrer">geoBoundaries</a>, OpenStreetMap та Wambacher. Межі районів України — <a href="https://github.com/slawomirmatuszak/ukrainian_geodata" target="_blank" rel="noopener noreferrer">Ukrainian GeoJSON Data</a>. Підкладка — <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener noreferrer">Natural Earth</a>.</li>
     </ul>
     <p>Час відображається за Києвом. Джерела можуть охоплювати регіони нерівномірно й отримувати повідомлення із затримкою.</p>

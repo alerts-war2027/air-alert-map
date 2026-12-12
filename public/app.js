@@ -123,13 +123,14 @@ function regionStyle(code) {
   const partial = code.startsWith('UA') && entry && !entry.whole;
   const fillMarker = entry?.whole?.kind ?? marker;
   const fill = active && !partial;
+  const report = !dim && feeds.RU.status === 'fresh' && feeds.RU.reports?.has(code);
   const border = dim ? '#394849' : code.startsWith('UA') ? '#8aa28d' : '#596e70';
   return {
-    color: active ? colors[marker] : border,
-    weight: active ? 1.1 : 0.8,
+    color: report ? '#8dd7ed' : active ? colors[marker] : border,
+    weight: report ? 2 : active ? 1.1 : 0.8,
     fillColor: fill ? colors[fillMarker] : code.startsWith('UA') ? '#506c61' : '#3f575a',
     fillOpacity: fill ? 0.44 : dim ? 0.11 : 0.23,
-    dashArray: active && partial ? '4 4' : null,
+    dashArray: report ? '4 3' : active && partial ? '4 4' : null,
   };
 }
 
@@ -169,19 +170,15 @@ function popup(code) {
   if (state.entry?.last) {
     body.append(element('span', 'popup-state', 'Останнє повідомлення: ' + dateTime.format(state.entry.last)));
   }
-  const url = state.entry?.sourceUrl;
-  if (state.entry?.source === 'official' || url) {
-    const source = element('span', 'popup-state', 'Джерело: ');
-    if (url) {
-      const link = element('a', '', state.entry.source === 'official' ? 'офіційний канал' : '@radarrussiia у Telegram');
-      link.href = url;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      source.append(link);
-    } else {
-      source.append('офіційне повідомлення за даними errata');
-    }
-    body.append(source);
+  if (state.entry?.postId) {
+    const link = element('a', 'popup-state telegram-post', 'Допис @radarrussiia');
+    link.href = 'https://t.me/radarrussiia/' + state.entry.postId;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    body.append(link);
+  }
+  if (feeds.RU.status === 'fresh' && feeds.RU.reports?.has(code)) {
+    body.append(element('span', 'popup-state', 'Є повідомлення про збиття БпЛА за останні 30 хв'));
   }
   if (state.entry?.areas?.length) {
     const areas = element('ul', 'popup-areas');
@@ -326,9 +323,9 @@ function parseTime(value) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function update(id, updated, entries, stale = false) {
+function update(id, updated, entries, stale = false, reports) {
   if (!updated) throw new Error('Missing source timestamp');
-  feeds[id] = { updated, entries, status: stale || Date.now() - updated > maxFeedAge ? 'stale' : 'fresh' };
+  feeds[id] = { updated, entries, reports, status: stale || Date.now() - updated > maxFeedAge ? 'stale' : 'fresh' };
   render();
 }
 
@@ -374,123 +371,47 @@ async function refreshUkraine() {
   }
 }
 
-const ruBase = 'https://api.errata.page/api/v1/';
-const iso = '?codes=iso';
-const telegramAlertChannel = 'radarrussiia';
-const confirmedRussianClears = new Map();
+const isLoopback = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+const telegramEndpoint = isLoopback
+  ? 'http://127.0.0.1:8787/alerts'
+  : document.querySelector('meta[name="telegram-alerts"]').content;
 
-function officialAlertUrl(value) {
-  let url;
-  try {
-    url = new URL(value);
-  } catch {
-    return null;
-  }
-  return url.protocol === 'https:' && !url.username && !url.password
-    && ['max.ru', 't.me'].includes(url.hostname) ? url.href : null;
+function isRussianRegion(code) {
+  return typeof code === 'string' && code.startsWith('RU-') && Object.hasOwn(russia, code.slice(3));
 }
 
-function updateRussia(body) {
-  if (!Array.isArray(body.active)) throw new Error('Invalid snapshot');
-  const updated = parseTime(body.updated);
-  if (updated && updated < feeds.RU.updated) throw new Error('Outdated Russia snapshot');
-  const entries = new Map();
-  for (const alert of body.active) {
-    if (!alert.region?.startsWith('RU-') || !Object.hasOwn(russia, alert.region.slice(3))) continue;
-    const kind = alert.state === 'both' || alert.state?.includes('missile') ? 'missile'
-      : alert.aviation || alert.air_raid || alert.state !== 'uav' ? 'air' : 'uav';
-    const since = parseTime(alert.since);
-    const last = parseTime(alert.last);
-    const cleared = confirmedRussianClears.get(alert.region);
-    if (cleared && (last ?? since ?? Infinity) <= cleared) continue;
-    const telegramReported = Array.isArray(alert.by) && alert.by.includes(telegramAlertChannel);
-    entries.set(alert.region, {
-      kind, since, last, stale: alert.stale === true, source: alert.source,
-      sourceUrl: alert.source === 'official' ? officialAlertUrl(alert.source_url)
-        : telegramReported ? 'https://t.me/' + telegramAlertChannel : null,
-    });
-  }
-  update('RU', updated, entries);
-}
-
-function acceptRussianClear(change) {
-  if (change.to !== 'clear' || change.ended !== 'all_clear') return;
-  const feed = feeds.RU;
-  const previous = feed.entries.get(change.region);
-  const cleared = parseTime(change.cleared_at || change.at);
-  if (!previous || !cleared || cleared <= (previous.last ?? previous.since ?? Infinity)) return;
-  confirmedRussianClears.set(change.region, cleared);
-  feed.entries.delete(change.region);
-  render();
-}
-
-let stream;
-let streamTimer;
-let retryTimer;
-let pollCount = 0;
-
-function closeStream() {
-  stream?.close();
-  stream = null;
-  clearTimeout(streamTimer);
-}
-
-async function fallbackRussia() {
-  closeStream();
-  try {
-    updateRussia(await read(ruBase + 'active' + iso));
-  } catch {
+async function refreshRussia() {
+  if (!telegramEndpoint) {
     failure('RU');
-  }
-  pollCount++;
-  retryTimer = setTimeout(pollCount >= 3 ? connectRussia : fallbackRussia, 60_000);
-}
-
-function connectRussia() {
-  closeStream();
-  clearTimeout(retryTimer);
-  if (!window.EventSource) {
-    fallbackRussia();
     return;
   }
-  const connection = new EventSource(ruBase + 'stream' + iso);
-  stream = connection;
-  streamTimer = setTimeout(fallbackRussia, 9_000);
-  connection.addEventListener('state', event => {
-    if (stream !== connection) return;
-    try {
-      updateRussia(JSON.parse(event.data));
-      pollCount = 0;
-      clearTimeout(streamTimer);
-      // Renew the snapshot periodically to catch stale flags without a transition.
-      streamTimer = setTimeout(connectRussia, 110_000);
-    } catch {
-      fallbackRussia();
+  try {
+    const body = await read(telegramEndpoint);
+    if (body.channel !== 'radarrussiia' || !Array.isArray(body.active) || !Array.isArray(body.reports)) {
+      throw new Error('Invalid Telegram snapshot');
     }
-  });
-  for (const name of ['change', 'retraction', 'provisional_cleared']) {
-    connection.addEventListener(name, event => {
-      if (stream !== connection) return;
-      if (name === 'change') {
-        try {
-          acceptRussianClear(JSON.parse(event.data));
-        } catch {
-          // The next complete snapshot is still authoritative.
-        }
-      }
-      clearTimeout(streamTimer);
-      // Reopen for a complete snapshot with timestamps and coverage flags.
-      streamTimer = setTimeout(connectRussia, 1_000);
-    });
+    const updated = parseTime(body.updated);
+    if (updated && updated < feeds.RU.updated) throw new Error('Outdated Telegram snapshot');
+    const entries = new Map();
+    for (const alert of body.active) {
+      if (!isRussianRegion(alert.region) || !Object.hasOwn(priority, alert.state)) continue;
+      entries.set(alert.region, {
+        kind: alert.state, since: parseTime(alert.since), last: parseTime(alert.last),
+        postId: Number.isSafeInteger(alert.postId) && alert.postId > 0 ? alert.postId : null,
+      });
+    }
+    const reports = new Set(body.reports.filter(isRussianRegion));
+    update('RU', updated, entries, false, reports);
+  } catch {
+    failure('RU');
+  } finally {
+    setTimeout(refreshRussia, 45_000);
   }
-  connection.onerror = () => {
-    if (stream === connection) fallbackRussia();
-  };
 }
 
 render();
 refreshUkraine();
-connectRussia();
+refreshRussia();
 function checkFeedAge() {
   for (const [id, feed] of Object.entries(feeds)) {
     if (feed.status === 'fresh' && Date.now() - feed.updated > maxFeedAge) failure(id);
