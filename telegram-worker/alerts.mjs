@@ -42,10 +42,22 @@ for (const [name, code] of Object.entries({
   'ямало-ненецкий ао': 'YAN', 'янао': 'YAN', 'ненецкий ао': 'NEN',
   'чукотский ао': 'CHU', 'еврейская ао': 'YEV', 'кемеровская область - кузбасс': 'KEM',
   'кузбасс': 'KEM', 'санкт петербург': 'SPE',
+  'карачаево-черкесская республика': 'KC', 'кабардино-балкарская республика': 'KB',
+  'республика северная осетия - алания': 'SE',
+  'республика саха (якутия)': 'SA', 'москва и московская область': 'MOS',
 })) codes.set(normalize(name), 'RU-' + code);
 
 const statuses = new Map([
   ['опасность по бпла', 'uav'],
+  ['внимание по бпла', 'uav'],
+  ['внимание к налету бпла', 'uav'],
+  ['фиксация бпла', 'uav'],
+  ['фиксации бпла', 'uav'],
+  ['фиксация групп бпла', 'uav'],
+  ['фиксации групп бпла', 'uav'],
+  ['работа пво по бпла', 'uav'],
+  ['продолжается работа пво по бпла', 'uav'],
+  ['фиксация реактивной цели в вашем направлении', 'missile'],
   ['опасность бпла', 'uav'],
   ['тревога по бпла', 'uav'],
   ['беспилотная опасность', 'uav'],
@@ -54,6 +66,9 @@ const statuses = new Map([
   ['воздушная тревога', 'air'],
   ['отбой опасности по бпла', 'uav'],
   ['отбой опасности бпла', 'uav'],
+  ['отбой внимания по бпла', 'uav'],
+  ['отбой опасности и внимания по бпла', 'uav'],
+  ['отбой опасности и внимания бпла', 'uav'],
   ['отбой тревоги по бпла', 'uav'],
   ['отбой беспилотной опасности', 'uav'],
   ['отбой ракетной опасности', 'missile'],
@@ -61,7 +76,7 @@ const statuses = new Map([
   ['отбой воздушной тревоги', 'air'],
 ]);
 
-export const maxAlertAge = 4 * 60 * 60 * 1000;
+export const maxAlertAge = 24 * 60 * 60 * 1000;
 const reportAge = 30 * 60 * 1000;
 const excluded = new Set([
   'республика крым', 'крым', 'севастополь', 'г севастополь',
@@ -73,27 +88,47 @@ function findRegion(name) {
   return codes.get(name.replace(/^(?:республика|г) /, ''));
 }
 
+// Short lines that name a district, a town or a remark ("Старорусский район",
+// "Сочи и близлежащие", "Сохраняется") accompany the region line and are skipped.
+// Longer unrecognised lines mean free text, so the whole post is ignored.
+function isMinorLine(name) {
+  return !/\d/.test(name) && name.split(' ').length <= 4;
+}
+
 function parseNotice(lines) {
   const regions = new Set();
+  const unknown = [];
   let kind;
   let clear = false;
   let all = false;
+  const setStatus = line => {
+    const status = line.replace(/ по (?:всем )?ранее объявленным регионам$/, '');
+    if (!statuses.has(status)) return false;
+    if (kind) return null;
+    kind = statuses.get(status);
+    clear = status.startsWith('отбой ');
+    all = clear && status !== line;
+    return true;
+  };
   for (const line of lines) {
-    const status = line.replace(/ по всем ранее объявленным регионам$/, '');
-    if (statuses.has(status)) {
-      if (kind) return null;
-      kind = statuses.get(status);
-      clear = status.startsWith('отбой ');
-      all = clear && status !== line;
-      continue;
-    }
-    for (const name of line.split(',').map(part => part.trim())) {
+    // One-line form: "Ростовская область, Волгоградская область - ракетная опасность".
+    const inline = line.match(/^(.+?) - (.+)$/);
+    let names = line;
+    let found = setStatus(line);
+    if (found === null) return null;
+    if (!found && inline) {
+      found = setStatus(inline[2]);
+      if (found === null) return null;
+      if (found) names = inline[1];
+    } else if (found) continue;
+    for (const name of names.split(',').map(part => part.trim())) {
       const code = findRegion(name);
       if (code) regions.add(code);
-      else if (!excluded.has(name)) return null;
+      else if (!excluded.has(name)) unknown.push(name);
     }
   }
   if (!kind || (!all && !regions.size)) return null;
+  if (unknown.some(name => !isMinorLine(name))) return null;
   return { kind, clear, all, regions };
 }
 
@@ -105,7 +140,7 @@ export function summarizeNotices(posts, now) {
     .sort((a, b) => a.id - b.id);
   for (const post of recent) {
     const lines = post.text.split('\n').map(normalize).filter(Boolean);
-    const signature = lines.findIndex(line => line.startsWith('радар по всей россии') || line.startsWith('наш канал'));
+    const signature = lines.findIndex(line => line.startsWith('радар ') || line.startsWith('наш канал'));
     if (signature >= 0) lines.splice(signature);
     if (post.time >= now - reportAge && lines.some(line => /^(?:еще )?сбити[ея] бпла$/.test(line))) {
       // Retain only the administrative region. Localities and other text stay out of the feed.

@@ -11,6 +11,11 @@ const time = new Intl.DateTimeFormat('uk-UA', { timeZone: 'Europe/Kyiv', hour: '
 const dateTime = new Intl.DateTimeFormat('uk-UA', {
   timeZone: 'Europe/Kyiv', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
 });
+const kyivDay = new Intl.DateTimeFormat('uk-UA', { timeZone: 'Europe/Kyiv', year: 'numeric', month: 'numeric', day: 'numeric' });
+// Time only for today's alerts (Kyiv calendar day); earlier ones also show the date.
+function startedAt(date) {
+  return kyivDay.format(date) === kyivDay.format(new Date()) ? time.format(date) : dateTime.format(date);
+}
 const feeds = {
   UA: { status: 'loading', updated: null, entries: new Map() },
   RU: { status: 'loading', updated: null, entries: new Map() },
@@ -290,7 +295,7 @@ function render() {
       line.append(element('b', '', label(row.code)), element('small', '', description(row)));
       button.append(element('i', 'swatch ' + row.marker), line);
       if (row.entry.since) {
-        const started = element('span', 'entry-time', time.format(row.entry.since));
+        const started = element('span', 'entry-time', startedAt(row.entry.since));
         started.title = dateTime.format(row.entry.since) + ' · Київ';
         button.append(started);
       }

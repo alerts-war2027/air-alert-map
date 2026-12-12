@@ -49,7 +49,7 @@ async function readTelegram() {
   const posts = new Map();
   const now = Date.now();
   let before;
-  for (let page = 0; page < 5; page++) {
+  for (let page = 0; page < 10; page++) {
     const batch = await readPage(before);
     for (const post of batch.posts) posts.set(post.id, post);
     if (batch.posts.some(post => post.time <= now - maxAlertAge) || before === batch.oldestId) break;
