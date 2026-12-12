@@ -46,7 +46,7 @@ let country = 'ALL';
 let selectedRegion = null;
 let activeTooltip = null;
 let listSignature;
-const hoursLimit = 4 * 60 * 60_000;
+const maxFeedAge = 180_000;
 
 function fitView() {
   map.fitBounds(views[country], { paddingTopLeft: [14, 54], paddingBottomRight: [14, 42] });
@@ -104,8 +104,7 @@ function regionState(code) {
   const entry = district
     ? localEntry || (parentEntry?.whole && { ...parentEntry.whole, inherited: true })
     : feed.entries.get(code);
-  const stale = feed.status === 'stale' || feed.status === 'offline'
-    || entry?.stale || (entry?.expires && entry.expires <= Date.now());
+  const stale = feed.status === 'stale' || feed.status === 'offline' || entry?.stale;
   if (entry) return { entry, marker: stale ? 'stale' : entry.kind };
   if (district ? !district.alertId : code.startsWith('UA') && !ukraine[code]?.[0]) {
     return { marker: 'unknown', note: 'Джерело не охоплює регіон на цьому рівні' };
@@ -168,6 +167,23 @@ function popup(code) {
   const body = element('div');
   body.append(element('strong', '', label(code)), element('span', 'popup-state', description(state)));
   if (state.entry?.since) body.append(element('span', 'popup-state', 'Початок: ' + dateTime.format(state.entry.since)));
+  if (state.entry?.last) {
+    body.append(element('span', 'popup-state', 'Останнє повідомлення: ' + dateTime.format(state.entry.last)));
+  }
+  if (state.entry?.source === 'official') {
+    const source = element('span', 'popup-state', 'Джерело: ');
+    const url = state.entry.sourceUrl;
+    if (url) {
+      const link = element('a', '', 'офіційний канал');
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      source.append(link);
+    } else {
+      source.append('офіційне повідомлення за даними errata');
+    }
+    body.append(source);
+  }
   if (state.entry?.areas?.length) {
     const areas = element('ul', 'popup-areas');
     for (const area of state.entry.areas) areas.append(element('li', '', area));
@@ -313,7 +329,7 @@ function parseTime(value) {
 
 function update(id, updated, entries, stale = false) {
   if (!updated) throw new Error('Missing source timestamp');
-  feeds[id] = { updated, entries, status: stale || Date.now() - updated > 180_000 ? 'stale' : 'fresh' };
+  feeds[id] = { updated, entries, status: stale || Date.now() - updated > maxFeedAge ? 'stale' : 'fresh' };
   render();
 }
 
@@ -361,20 +377,49 @@ async function refreshUkraine() {
 
 const ruBase = 'https://api.errata.page/api/v1/';
 const iso = '?codes=iso';
+const confirmedRussianClears = new Map();
+
+function officialAlertUrl(value) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  return url.protocol === 'https:' && !url.username && !url.password
+    && ['max.ru', 't.me'].includes(url.hostname) ? url.href : null;
+}
+
 function updateRussia(body) {
   if (!Array.isArray(body.active)) throw new Error('Invalid snapshot');
+  const updated = parseTime(body.updated);
+  if (updated && updated < feeds.RU.updated) throw new Error('Outdated Russia snapshot');
   const entries = new Map();
   for (const alert of body.active) {
     if (!alert.region?.startsWith('RU-') || !Object.hasOwn(russia, alert.region.slice(3))) continue;
-    const kind = alert.state?.includes('missile') ? 'missile'
+    const kind = alert.state === 'both' || alert.state?.includes('missile') ? 'missile'
       : alert.aviation || alert.air_raid || alert.state !== 'uav' ? 'air' : 'uav';
+    const since = parseTime(alert.since);
     const last = parseTime(alert.last);
+    const cleared = confirmedRussianClears.get(alert.region);
+    if (cleared && (last ?? since ?? Infinity) <= cleared) continue;
     entries.set(alert.region, {
-      kind, since: parseTime(alert.since), stale: alert.stale === true,
-      expires: last ? last + hoursLimit : null,
+      kind, since, last, stale: alert.stale === true, source: alert.source,
+      sourceUrl: alert.source === 'official' ? officialAlertUrl(alert.source_url) : null,
     });
   }
-  update('RU', parseTime(body.updated), entries);
+  update('RU', updated, entries);
+}
+
+function acceptRussianClear(change) {
+  if (change.to !== 'clear' || change.ended !== 'all_clear') return;
+  const feed = feeds.RU;
+  const previous = feed.entries.get(change.region);
+  const cleared = parseTime(change.cleared_at || change.at);
+  if (!previous || !cleared || cleared <= (previous.last ?? previous.since ?? Infinity)) return;
+  confirmedRussianClears.set(change.region, cleared);
+  feed.entries.delete(change.region);
+  render();
 }
 
 let stream;
@@ -422,8 +467,15 @@ function connectRussia() {
     }
   });
   for (const name of ['change', 'retraction', 'provisional_cleared']) {
-    connection.addEventListener(name, () => {
+    connection.addEventListener(name, event => {
       if (stream !== connection) return;
+      if (name === 'change') {
+        try {
+          acceptRussianClear(JSON.parse(event.data));
+        } catch {
+          // The next complete snapshot is still authoritative.
+        }
+      }
       clearTimeout(streamTimer);
       // Reopen for a complete snapshot with timestamps and coverage flags.
       streamTimer = setTimeout(connectRussia, 1_000);
@@ -437,13 +489,13 @@ function connectRussia() {
 render();
 refreshUkraine();
 connectRussia();
-setInterval(() => {
-  let changed = false;
+function checkFeedAge() {
   for (const [id, feed] of Object.entries(feeds)) {
-    if (feed.status === 'fresh' && Date.now() - feed.updated > 180_000) {
-      failure(id);
-      changed = true;
-    }
+    if (feed.status === 'fresh' && Date.now() - feed.updated > maxFeedAge) failure(id);
   }
-  if (!changed && [...feeds.RU.entries.values()].some(entry => entry.expires > Date.now() - 15_000 && entry.expires <= Date.now())) render();
-}, 15_000);
+}
+setInterval(checkFeedAge, 15_000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) checkFeedAge();
+});
+window.addEventListener('pageshow', checkFeedAge);
