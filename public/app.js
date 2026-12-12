@@ -4,7 +4,7 @@ const views = {
   UA: [[43.8, 21.8], [52.6, 40.5]],
   RU: [[41, 19], [82, 191]],
 };
-const colors = { air: '#f28479', missile: '#f28479', uav: '#f0b45e', stale: '#b79adf' };
+const colors = { air: '#f28479', missile: '#f28479', uav: '#f0b45e' };
 const names = { air: 'Повітряна тривога', missile: 'Ракетна небезпека', uav: 'Загроза БпЛА' };
 const priority = { uav: 1, air: 2, missile: 3 };
 const time = new Intl.DateTimeFormat('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit' });
@@ -105,7 +105,8 @@ function regionState(code) {
     ? localEntry || (parentEntry?.whole && { ...parentEntry.whole, inherited: true })
     : feed.entries.get(code);
   const stale = feed.status === 'stale' || feed.status === 'offline' || entry?.stale;
-  if (entry) return { entry, marker: stale ? 'stale' : entry.kind };
+  if (stale) return { marker: 'unknown', note: 'Актуальний стан недоступний' };
+  if (entry) return { entry, marker: entry.kind };
   if (district ? !district.alertId : code.startsWith('UA') && !ukraine[code]?.[0]) {
     return { marker: 'unknown', note: 'Джерело не охоплює регіон на цьому рівні' };
   }
@@ -120,15 +121,15 @@ function regionStyle(code) {
   const { entry, marker } = regionState(code);
   const active = !dim && marker !== 'unknown';
   const partial = code.startsWith('UA') && entry && !entry.whole;
-  const fillMarker = entry?.whole && marker !== 'stale' ? entry.whole.kind : marker;
+  const fillMarker = entry?.whole?.kind ?? marker;
   const fill = active && !partial;
   const border = dim ? '#394849' : code.startsWith('UA') ? '#8aa28d' : '#596e70';
   return {
     color: active ? colors[marker] : border,
     weight: active ? 1.1 : 0.8,
     fillColor: fill ? colors[fillMarker] : code.startsWith('UA') ? '#506c61' : '#3f575a',
-    fillOpacity: fill ? (marker === 'stale' ? 0.32 : 0.44) : dim ? 0.11 : 0.23,
-    dashArray: active && (marker === 'stale' || partial) ? '4 4' : null,
+    fillOpacity: fill ? 0.44 : dim ? 0.11 : 0.23,
+    dashArray: active && partial ? '4 4' : null,
   };
 }
 
@@ -146,8 +147,7 @@ function renderDistricts() {
       color: active ? colors[marker] : '#687c76',
       weight: active ? 1.1 : 0.55,
       fillColor: active ? colors[marker] : '#506c61',
-      fillOpacity: active ? (marker === 'stale' ? 0.32 : 0.55) : 0,
-      dashArray: active && marker === 'stale' ? '4 4' : null,
+      fillOpacity: active ? 0.55 : 0,
     });
     if (!districtLayer.hasLayer(layer)) districtLayer.addLayer(layer);
   }
@@ -155,9 +155,8 @@ function renderDistricts() {
 map.on('zoomend', renderDistricts);
 
 function description(state) {
-  const { entry, marker, note } = state;
+  const { entry, note } = state;
   if (!entry) return note;
-  if (marker === 'stale') return 'Застарілі дані';
   const scope = entry.inherited ? ' · оголошено по області' : entry.partial ? ' · частина регіону' : '';
   return names[entry.kind] + scope;
 }
@@ -170,11 +169,11 @@ function popup(code) {
   if (state.entry?.last) {
     body.append(element('span', 'popup-state', 'Останнє повідомлення: ' + dateTime.format(state.entry.last)));
   }
-  if (state.entry?.source === 'official') {
+  const url = state.entry?.sourceUrl;
+  if (state.entry?.source === 'official' || url) {
     const source = element('span', 'popup-state', 'Джерело: ');
-    const url = state.entry.sourceUrl;
     if (url) {
-      const link = element('a', '', 'офіційний канал');
+      const link = element('a', '', state.entry.source === 'official' ? 'офіційний канал' : '@radarrussiia у Telegram');
       link.href = url;
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
@@ -256,16 +255,16 @@ function render() {
     clock.textContent = {
       loading: 'Завантаження',
       fresh: time.format(feed.updated) + ' · Київ',
-      stale: 'Дані застаріли',
+      stale: 'Немає актуальних даних',
       offline: 'Немає зв’язку',
     }[feed.status];
-    clock.title = feed.updated ? 'Останні дані · ' + dateTime.format(feed.updated) + ' (Київ)' : '';
+    clock.title = feed.status === 'fresh' ? 'Останні дані · ' + dateTime.format(feed.updated) + ' (Київ)' : '';
 
     if (country !== 'ALL' && id !== country) continue;
     const rows = [...feed.entries.keys()].map(code => ({ code, ...regionState(code) }))
-      .sort((a, b) => (a.marker === 'stale') - (b.marker === 'stale')
-        || priority[b.entry.kind] - priority[a.entry.kind] || label(a.code).localeCompare(label(b.code), 'uk'));
-    activeCount += rows.filter(row => row.marker !== 'stale').length;
+      .filter(row => row.entry)
+      .sort((a, b) => priority[b.entry.kind] - priority[a.entry.kind] || label(a.code).localeCompare(label(b.code), 'uk'));
+    activeCount += rows.length;
     hasFresh ||= feed.status === 'fresh';
     groups.push({ id, rows, status: feed.status });
   }
@@ -281,8 +280,8 @@ function render() {
     group.append(element('h3', '', countries[id]));
     if (!rows.length) group.append(element('p', 'empty', {
       loading: 'Очікуємо дані…',
-      fresh: 'Джерело не повідомляє про активні тривоги.',
-      stale: 'Дані джерела застаріли.',
+      fresh: 'Немає актуальних повідомлень про тривоги.',
+      stale: 'Актуальні дані джерела недоступні.',
       offline: 'Джерело тимчасово недоступне.',
     }[status]));
     for (const row of rows) {
@@ -377,6 +376,7 @@ async function refreshUkraine() {
 
 const ruBase = 'https://api.errata.page/api/v1/';
 const iso = '?codes=iso';
+const telegramAlertChannel = 'radarrussiia';
 const confirmedRussianClears = new Map();
 
 function officialAlertUrl(value) {
@@ -403,9 +403,11 @@ function updateRussia(body) {
     const last = parseTime(alert.last);
     const cleared = confirmedRussianClears.get(alert.region);
     if (cleared && (last ?? since ?? Infinity) <= cleared) continue;
+    const telegramReported = Array.isArray(alert.by) && alert.by.includes(telegramAlertChannel);
     entries.set(alert.region, {
       kind, since, last, stale: alert.stale === true, source: alert.source,
-      sourceUrl: alert.source === 'official' ? officialAlertUrl(alert.source_url) : null,
+      sourceUrl: alert.source === 'official' ? officialAlertUrl(alert.source_url)
+        : telegramReported ? 'https://t.me/' + telegramAlertChannel : null,
     });
   }
   update('RU', updated, entries);

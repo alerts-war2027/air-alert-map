@@ -9,7 +9,6 @@
   --accent: #d4ef9d;
   --air: #eb6c64;
   --uav: #eab35d;
-  --stale: #9d87c8;
 }
 * { box-sizing: border-box; }
 body {
@@ -56,7 +55,6 @@ h1 { font-size: clamp(32px, 4vw, 52px); line-height: 1; letter-spacing: -.045em;
 .feed strong, .clock { display: block; font-size: 12px; }
 .clock { color: var(--muted); margin-top: 3px; font-variant-numeric: tabular-nums; }
 .clock[data-status="fresh"] { color: var(--accent); }
-.clock[data-status="stale"] { color: #d3b5ef; }
 .flag { width: 17px; height: 12px; border-radius: 2px; flex: none; box-shadow: 0 0 0 1px #ffffff25; }
 .ua { background: linear-gradient(#3a86ff 50%, #ffda67 50%); }
 .ru { background: linear-gradient(#edeeef 33.33%, #436fbd 33.33% 66.66%, #b95358 66.66%); }
@@ -88,7 +86,6 @@ h1 { font-size: clamp(32px, 4vw, 52px); line-height: 1; letter-spacing: -.045em;
 .swatch { width: 9px; height: 9px; border-radius: 2px; background: var(--status); flex: none; }
 .air, .missile { --status: var(--air); }
 .uav { --status: var(--uav); }
-.stale { --status: var(--stale); }
 .unknown { --status: #647777; }
 .partial { background: transparent; border: 1px dashed var(--uav); }
 .map-message { left: 50%; top: 50%; transform: translate(-50%, -50%); width: max-content; max-width: 85%; text-align: center; padding: 10px 14px; border-radius: 8px; background: #161d1ef5; color: #dbe3e3; }
