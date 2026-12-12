@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111618">
+  <meta name="description" content="Інтерактивна мапа цивільних повітряних тривог в Україні та Росії.">
+  <title>Мапа тривог · Україна та Росія</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./leaflet.css">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./leaflet.js" defer></script>
+  <script src="./regions.js" defer></script>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="radar" aria-hidden="true"></span><span>Мапа<span class="brand-accent"> тривог</span></span></div>
+    <button class="sources-button" id="sources-button" type="button">Джерела <span aria-hidden="true">↗</span></button>
+  </header>
+  <main>
+    <section class="intro" aria-labelledby="page-title">
+      <div>
+        <h1 id="page-title">Повітряні тривоги</h1>
+        <p>Цивільні оповіщення в Україні та Росії</p>
+      </div>
+      <div class="feeds" aria-label="Стан джерел за київським часом">
+        <div class="feed"><span class="flag ua" aria-hidden="true"></span><div><strong>Україна</strong><span id="clock-UA" class="clock">Завантаження</span></div></div>
+        <div class="feed"><span class="flag ru" aria-hidden="true"></span><div><strong>Росія</strong><span id="clock-RU" class="clock">Завантаження</span></div></div>
+      </div>
+    </section>
+    <section class="dashboard" aria-label="Мапа та список тривог">
+      <div class="map-panel">
+        <div id="map" aria-label="Інтерактивна мапа регіонів"></div>
+        <nav class="filters" aria-label="Країна">
+          <button type="button" data-country="ALL" aria-pressed="true">Усі</button>
+          <button type="button" data-country="UA" aria-pressed="false">Україна</button>
+          <button type="button" data-country="RU" aria-pressed="false">Росія</button>
+        </nav>
+        <div class="map-controls" aria-label="Масштаб мапи">
+          <button id="zoom-in" type="button" aria-label="Збільшити">+</button>
+          <button id="zoom-out" type="button" aria-label="Зменшити">−</button>
+          <button id="reset" type="button" aria-label="Повернутися до огляду">⌖</button>
+        </div>
+        <div id="map-message" class="map-message" role="status">Завантаження меж регіонів…</div>
+        <div class="legend">
+          <span><i class="swatch air"></i> Повітряна / ракетна</span>
+          <span><i class="swatch uav"></i> Загроза БпЛА</span>
+          <span><i class="swatch stale"></i> Застаріло</span>
+          <span><i class="swatch unknown"></i> Немає повідомлень або даних</span>
+        </div>
+      </div>
+      <aside class="sidebar" aria-labelledby="alerts-title">
+        <div class="sidebar-head">
+          <h2 id="alerts-title">Активні тривоги</h2>
+          <span id="total" class="total" aria-label="Кількість актуальних регіонів">—</span>
+        </div>
+        <div id="alert-list" class="alert-list"></div>
+        <p class="caution">Для рішень щодо безпеки орієнтуйтеся на офіційні сигнали оповіщення.</p>
+      </aside>
+    </section>
+  </main>
+  <dialog id="sources" aria-labelledby="sources-title">
+    <form method="dialog"><button class="close" aria-label="Закрити" type="submit">×</button></form>
+    <h2 id="sources-title">Джерела даних</h2>
+    <ul>
+      <li>Україна — <a href="https://tryvoha.online/en/api" target="_blank" rel="noopener noreferrer">Tryvoha.online</a>. Автоматична перевірка кожні 30 секунд.</li>
+      <li>Росія — <a href="https://pulse.errata.page/en/alerts/api/" target="_blank" rel="noopener noreferrer">errata</a>. Потік змін із резервною перевіркою щохвилини під час розриву зв’язку.</li>
+      <li>Межі — <a href="https://www.geoboundaries.org/" target="_blank" rel="noopener noreferrer">geoBoundaries</a>, OpenStreetMap та Wambacher. Підкладка — <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener noreferrer">Natural Earth</a>.</li>
+    </ul>
+    <p>Час відображається за Києвом. Джерела можуть охоплювати регіони нерівномірно й отримувати повідомлення із затримкою.</p>
+  </dialog>
+</body>
+</html>
