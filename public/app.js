@@ -16,13 +16,16 @@ const feeds = {
   RU: { status: 'loading', updated: null, entries: new Map() },
 };
 const regions = new Map();
+const districts = new Map();
 const map = L.map('map', {
-  zoomControl: false, minZoom: 2, maxZoom: 9, zoomSnap: 0.25,
+  zoomControl: false, fadeAnimation: false, minZoom: 2, maxZoom: 9, zoomSnap: 0.25,
   maxBounds: [[24, -42], [84, 218]],
 });
 map.attributionControl.setPrefix(false);
 map.attributionControl.addAttribution('<a href="https://www.openstreetmap.org/copyright">© OpenStreetMap</a> · <a href="https://www.naturalearthdata.com/">Natural Earth</a> · <a href="https://www.geoboundaries.org/">geoBoundaries</a>');
 map.createPane('basemap').style.zIndex = '240';
+map.createPane('districts').style.zIndex = '410';
+const districtLayer = L.layerGroup().addTo(map);
 const basemapRenderer = L.canvas({ pane: 'basemap', padding: 0.25 });
 const cityLabels = L.layerGroup();
 for (const [name, lat, lon] of [
@@ -41,6 +44,7 @@ for (const [name, lat, lon] of [
 cityLabels.addTo(map);
 let country = 'ALL';
 let selectedRegion = null;
+let activeTooltip = null;
 let listSignature;
 const hoursLimit = 4 * 60 * 60_000;
 
@@ -49,6 +53,19 @@ function fitView() {
 }
 fitView();
 map.on('popupclose', () => { selectedRegion = null; });
+map.on('tooltipopen', ({ tooltip }) => {
+  const previous = activeTooltip;
+  activeTooltip = tooltip;
+  if (previous && previous !== tooltip) map.closeTooltip(previous);
+});
+map.on('tooltipclose', ({ tooltip }) => {
+  if (activeTooltip === tooltip) activeTooltip = null;
+});
+function clearTooltip() {
+  if (activeTooltip) map.closeTooltip(activeTooltip);
+}
+map.getContainer().addEventListener('mouseleave', clearTooltip);
+map.on('movestart zoomstart', clearTooltip);
 
 async function geometry(path) {
   const response = await fetch(path);
@@ -69,7 +86,7 @@ async function loadBasemap() {
 loadBasemap().catch(() => { /* Administrative boundaries remain usable. */ });
 
 function label(code, fallback = code) {
-  return ukraine[code]?.[1] || russia[code.slice(3)] || fallback;
+  return districts.get(code)?.name || ukraine[code]?.[1] || russia[code.slice(3)] || fallback;
 }
 
 function element(tag, className, content) {
@@ -81,11 +98,18 @@ function element(tag, className, content) {
 
 function regionState(code) {
   const feed = feeds[code.slice(0, 2)];
-  const entry = feed.entries.get(code);
+  const district = districts.get(code);
+  const parentEntry = district ? feed.entries.get(district.parent) : null;
+  const localEntry = district && parentEntry?.districts.get(district.alertId);
+  const entry = district
+    ? localEntry || (parentEntry?.whole && { ...parentEntry.whole, inherited: true })
+    : feed.entries.get(code);
   const stale = feed.status === 'stale' || feed.status === 'offline'
     || entry?.stale || (entry?.expires && entry.expires <= Date.now());
   if (entry) return { entry, marker: stale ? 'stale' : entry.kind };
-  if (code.startsWith('UA') && !ukraine[code]?.[0]) return { marker: 'unknown', note: 'Джерело не охоплює регіон' };
+  if (district ? !district.alertId : code.startsWith('UA') && !ukraine[code]?.[0]) {
+    return { marker: 'unknown', note: 'Джерело не охоплює регіон на цьому рівні' };
+  }
   return {
     marker: 'unknown',
     note: feed.status === 'fresh' ? 'Джерело не повідомляє про активну тривогу' : 'Актуальний стан недоступний',
@@ -94,23 +118,49 @@ function regionState(code) {
 
 function regionStyle(code) {
   const dim = country !== 'ALL' && !code.startsWith(country);
-  const { marker } = regionState(code);
+  const { entry, marker } = regionState(code);
   const active = !dim && marker !== 'unknown';
+  const partial = code.startsWith('UA') && entry && !entry.whole;
+  const fillMarker = entry?.whole && marker !== 'stale' ? entry.whole.kind : marker;
+  const fill = active && !partial;
   const border = dim ? '#394849' : code.startsWith('UA') ? '#8aa28d' : '#596e70';
   return {
     color: active ? colors[marker] : border,
     weight: active ? 1.1 : 0.8,
-    fillColor: active ? colors[marker] : code.startsWith('UA') ? '#506c61' : '#3f575a',
-    fillOpacity: active ? (marker === 'stale' ? 0.32 : 0.44) : dim ? 0.11 : 0.23,
-    dashArray: marker === 'stale' && !dim ? '4 4' : null,
+    fillColor: fill ? colors[fillMarker] : code.startsWith('UA') ? '#506c61' : '#3f575a',
+    fillOpacity: fill ? (marker === 'stale' ? 0.32 : 0.44) : dim ? 0.11 : 0.23,
+    dashArray: active && (marker === 'stale' || partial) ? '4 4' : null,
   };
 }
+
+function renderDistricts() {
+  const showBoundaries = country === 'UA' || map.getZoom() >= 6;
+  for (const [code, district] of districts) {
+    const { entry, marker } = regionState(code);
+    const active = entry && !entry.inherited;
+    const { layer } = district;
+    if (country === 'RU' || (!showBoundaries && !active)) {
+      districtLayer.removeLayer(layer);
+      continue;
+    }
+    layer.setStyle({
+      color: active ? colors[marker] : '#687c76',
+      weight: active ? 1.1 : 0.55,
+      fillColor: active ? colors[marker] : '#506c61',
+      fillOpacity: active ? (marker === 'stale' ? 0.32 : 0.55) : 0,
+      dashArray: active && marker === 'stale' ? '4 4' : null,
+    });
+    if (!districtLayer.hasLayer(layer)) districtLayer.addLayer(layer);
+  }
+}
+map.on('zoomend', renderDistricts);
 
 function description(state) {
   const { entry, marker, note } = state;
   if (!entry) return note;
   if (marker === 'stale') return 'Застарілі дані';
-  return names[entry.kind] + (entry.partial ? ' · частина регіону' : '');
+  const scope = entry.inherited ? ' · оголошено по області' : entry.partial ? ' · частина регіону' : '';
+  return names[entry.kind] + scope;
 }
 
 function popup(code) {
@@ -142,9 +192,25 @@ async function loadRegions(file) {
   }).addTo(map);
 }
 
+async function loadDistricts() {
+  const data = await geometry('./districts-UKR.geojson');
+  L.geoJSON(data, {
+    pane: 'districts',
+    onEachFeature(feature, layer) {
+      const code = 'UA-district-' + feature.properties.name;
+      districts.set(code, { ...feature.properties, layer });
+      layer.bindTooltip(label(code), { sticky: true });
+      layer.bindPopup(() => popup(code));
+      layer.on('popupopen', () => { selectedRegion = code; });
+    },
+  });
+  renderDistricts();
+}
+
 const geometryStatus = document.getElementById('map-message');
-Promise.allSettled([loadRegions('UKR'), loadRegions('RUS')]).then(results => {
-  const missing = results.flatMap((result, index) => result.status === 'rejected' ? [index === 0 ? 'Україна' : 'Росія'] : []);
+const geometryLabels = ['Україна', 'Росія', 'райони України'];
+Promise.allSettled([loadRegions('UKR'), loadRegions('RUS'), loadDistricts()]).then(results => {
+  const missing = results.flatMap((result, index) => result.status === 'rejected' ? [geometryLabels[index]] : []);
   geometryStatus.hidden = missing.length === 0;
   if (missing.length) geometryStatus.textContent = 'Межі недоступні · ' + missing.join(', ');
 });
@@ -159,7 +225,11 @@ function focusRegion(code) {
 const list = document.getElementById('alert-list');
 function render() {
   for (const [code, layer] of regions) layer.setStyle(regionStyle(code));
-  if (selectedRegion) regions.get(selectedRegion).setPopupContent(popup(selectedRegion));
+  renderDistricts();
+  if (selectedRegion) {
+    const layer = regions.get(selectedRegion) || districts.get(selectedRegion)?.layer;
+    layer?.setPopupContent(popup(selectedRegion));
+  }
 
   const groups = [];
   let activeCount = 0;
@@ -270,11 +340,14 @@ async function refreshUkraine() {
       const kind = alert.level === 'yellow' ? 'uav' : 'air';
       const since = parseTime(alert.started_at);
       const partial = Boolean(alert.oblast_id || ukrainianCityParents[alert.id]);
-      const previous = entries.get(code);
-      if (previous && priority[kind] < priority[previous.kind]) continue;
-      const entry = previous?.kind === kind ? previous : { kind, since, partial: true, areas: [] };
-      if (since && (!entry.since || since < entry.since)) entry.since = since;
-      entry.partial &&= partial;
+      const entry = entries.get(code) ?? { kind, since, partial, areas: [], districts: new Map() };
+      if (priority[kind] > priority[entry.kind]) Object.assign(entry, { kind, since, partial });
+      if (kind === entry.kind) {
+        if (since && (!entry.since || since < entry.since)) entry.since = since;
+        entry.partial &&= partial;
+      }
+      if (!partial && (!entry.whole || priority[kind] >= priority[entry.whole.kind])) entry.whole = { kind, since };
+      if (alert.type === 'district') entry.districts.set(alert.id, { kind, since });
       if (partial && typeof alert.name_uk === 'string') entry.areas.push(alert.name_uk);
       entries.set(code, entry);
     }
