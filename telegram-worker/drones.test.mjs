@@ -139,3 +139,21 @@ test('"отбой" removes the tracks of that threat', () => {
   // A clear posted before the track does not remove it.
   assert.equal(dropCleared(tracks, listClears([{ id: 9, time: at(70), text: 'Ростовская область - отбой ракетной опасности!' }])).length, 3);
 });
+
+test('"Оповещения и тревоги" and @RDFradar formats', () => {
+  const route = text => parseTrack(text)?.points.map(point => point.name ?? '•');
+  assert.deepEqual(route('Поныри Курская область и далее в направлении Орёл - Тульская область \n\nОпасность по БПЛА'),
+    ['Курская область', 'Орёл', 'Тульская область']);
+  assert.deepEqual(route('Хомутовский район Курская область опасность по БПЛА \n\nИ далее в направлении Железногорск, Рыльск, Льгов, возможно Курск, Курчатов \n\nИ далее на Орловскую область'),
+    ['Курск', 'Железногорск', 'Орловская область']);
+  // Districts named "… ГО" / "… МО" stand for their town.
+  assert.deepEqual(route('МО Истра\nГ. Истра\nфиксация БПЛА и далее курсом на Солнечногорский ГО'), ['Истра', 'Солнечногорск (район)']);
+  // A bracketed place after the destination only clarifies it; before it, it is the position.
+  assert.deepEqual(route('Наро-Фоминский ГО (Васильчиново и ближайшие )  3 БПЛА юго-запада и далее на Кубинку и ближайшие (ГО Одинцово)'),
+    ['Наро-Фоминск (район)', 'Кубинка']);
+  assert.deepEqual(route('Наро-Фоминский ГО \n(Верея и ближайшие)\n4 БПЛА в вашем направлении с юго-запада'), ['•', 'Верея']);
+  // A dash chain is the path.
+  assert.deepEqual(route('Дмитровск Орловский в направлении Орёл - Тульская область - Москва БПЛА'), ['Дмитровск', 'Орёл', 'Тульская область', 'Москва']);
+  assert.equal(parseTrack('Наш чат-бот для приема оперативной информации о пролётах БПЛА и ракет противника:\nt.me//LPR1_alarm_bot'), null);
+  assert.equal(parseTrack('Курская область и близлежащие \nАвиационно ракетно бомбовая опасность'), null);
+});

@@ -1,5 +1,5 @@
 import { summarizeNotices, maxAlertAge, listClears } from './alerts.mjs';
-import { extractTracks, trackChannels, trackAge, dropCleared } from './drones.mjs';
+import { extractTracks, trackChannels, onePageChannels, trackAge, dropCleared } from './drones.mjs';
 
 const channel = 'radarrussiia';
 const pollInterval = 45;
@@ -44,12 +44,12 @@ async function readPage(before, from = channel) {
   return { posts, oldestId: Math.min(...ids) };
 }
 
-// Other public channels: up to 2 preview pages each (Workers allow 50 subrequests), until posts are older than the track window.
+// Other public channels: up to 2 preview pages each (1 for onePageChannels; Workers allow 50 subrequests), until posts are older than the track window.
 // A channel that fails or has nothing recent only drops its own tracks.
 async function readChannel(name, now) {
   const posts = [];
   let before;
-  for (let page = 0; page < 2; page++) {
+  for (let page = 0; page < (onePageChannels.has(name) ? 1 : 2); page++) {
     const batch = await readPage(before, name);
     posts.push(...batch.posts);
     if (batch.posts.some(post => post.time <= now - trackAge) || before === batch.oldestId) break;

@@ -26,7 +26,18 @@ export const trackChannels = [
   'radar_voronezh', // Радар Воронеж, 60K
   'radar_tver', // Радар Тверь, 42K
   'radar_tuIa', // Радар Тула, 99K (the name has a capital i, not l)
+  // "Оповещения и тревоги" network: "Поныри Курская область и далее в направлении Орёл - Тульская область".
+  'lpr1_Bryansk_alarm', // Брянская область оповещения и тревоги, 46K
+  'lpr1_Kursk_alarm', // Курская область, 25K
+  'lpr1_Belgorod_alarm', // Белгородская область, 56K
+  'lpr1_Voronezh_alarm', // Воронежская область, 12K
+  'lpr1_Rostov_alarm', // Ростовская область, 52K
+  'lpr1_Krasnodar_alarm', // Краснодарский край, 96K
+  'RDFradar', // Московская область, 140K: "Наро-Фоминский ГО ... 3 БПЛА ... далее на Кубинку"
 ];
+// These post rarely enough that one preview page (20 posts) covers the 3-hour window; it keeps the
+// Worker under 50 subrequests: 10 pages of radarrussiia + 14 × 2 + 7 × 1 = 45.
+export const onePageChannels = new Set(trackChannels.slice(-7));
 const signature = /❗️?\s*Радар |❗️?\s*Подписаться|📲|📡/;
 const headingKm = 70;
 
@@ -107,14 +118,14 @@ function placeAt(tokens, i, contextRegions, allowAdjectives) {
       return { end: i + 1, place: adjectiveIndex.get(key) };
     }
     // "Кингисеппский район", "Киришского района" → the town the district is named after.
-    if (length === 1 && /^(район|района|районе|районов|районы)$/.test(next) || (length === 1 && next === 'и' && /(ского|ский)$/.test(key))) {
+    if (length === 1 && /^(район|района|районе|районов|районы|го|мо|округ|округа|округе)$/.test(next) || (length === 1 && next === 'и' && /(ского|ский)$/.test(key))) {
       const stem = key.replace(/(ского|скому|ским|ском|ский)$/, '');
       if (stem !== key && stem.length >= 4) {
         const hits = cities.filter(([name, , , code]) => (!contextRegions.size || contextRegions.has(code))
           && norm(name).startsWith(stem) && norm(name).length - stem.length <= 2);
         if (hits.length === 1) {
           const [name, lat, lon, code] = hits[0];
-          return { end: next.startsWith('район') ? i + 2 : i + 1, place: { kind: 'district', name: name + ' (район)', lat, lon, region: code } };
+          return { end: /^(район|го|мо|округ)/.test(next) ? i + 2 : i + 1, place: { kind: 'district', name: name + ' (район)', lat, lon, region: code } };
         }
       }
     }
@@ -157,7 +168,7 @@ function offset(point, bearing, km) {
   };
 }
 
-const filler = new Set(['г', 'го', 'мо', 'ао', '.', 'примерно', 'предварительно', 'порта', 'нпз', 'города', 'также', 'возможно', 'скорее', 'всего']);
+const filler = new Set(['г', 'го', 'мо', 'ао', '.', ':', 'примерно', 'ориентировочно', 'предварительно', 'порта', 'нпз', 'города', 'также', 'возможно', 'скорее', 'всего']);
 const destMarkers = [
   ['в', 'сторону'], ['в', 'направлении'], ['по', 'направлению'], ['курсом', 'в', 'направлении'],
   ['курс', 'примерно', 'на'], ['курсом', 'на'], ['курс', 'на'], ['далее', 'примерно', 'на'], ['далее', 'на'],
@@ -216,7 +227,13 @@ export function parseTrack(text) {
   let originBearing = null;
   let heading = null;
   let towardsPosition = false;
+  // "... далее на Кубинку (ГО Одинцово)": a bracketed place after a destination clarifies the destination,
+  // it is not where the drones are. Before any destination ("Наро-Фоминский ГО (Верея)") it is the position.
+  const bracketed = new Set();
+  let depth = 0;
   for (let i = 0; i < tokens.length;) {
+    if (tokens[i].word === '(') depth++;
+    if (tokens[i].word === ')') depth = Math.max(0, depth - 1);
     const us = towardsUs.map(seq => matchSeq(tokens, i, seq)).find(end => end > 0);
     if (us) { towardsPosition = true; i = us; continue; }
     const originEnd = originMarkers.map(seq => matchSeq(tokens, i, seq)).find(end => end > 0);
@@ -252,9 +269,11 @@ export function parseTrack(text) {
         // Skip the rest of the list ("в сторону Луга, Толмачёво, Ленинградская область").
         i = found.end;
         if (tokens[i]?.word === '(') while (i < tokens.length && tokens[i].word !== ')') i++;
-        while (i < tokens.length && (tokens[i].word === ',' || tokens[i].word === '/' || tokens[i].word === 'и')) {
+        while (i < tokens.length && (tokens[i].word === ',' || tokens[i].word === '/' || tokens[i].word === 'и' || tokens[i].word === '-')) {
           const more = placeAt(tokens, i + 1, contextRegions, allowAdjectives);
           if (!more) break;
+          // "Брасово - Локоть - Брянск": a dash chain is the path itself, not alternatives.
+          if (tokens[i].word === '-' && more.place) destinations.push(more.place);
           i = more.end;
         }
         continue;
@@ -262,7 +281,10 @@ export function parseTrack(text) {
     }
     const found = placeAt(tokens, i, contextRegions, allowAdjectives);
     if (found) {
-      if (found.place) located.push(found.place);
+      if (found.place) {
+        located.push(found.place);
+        if (depth && destinations.length) bracketed.add(found.place);
+      }
       i = found.end;
     } else i++;
   }
@@ -273,7 +295,7 @@ export function parseTrack(text) {
   const sighted = /пролет|фиксац|летят|летит|летящ|идут|идет|пошл|прош(?:ел|ла|ли|ло)|движ|(?<![а-я])курс(?:ом)?(?![а-я])|в вашем направлении|в вашу сторону/.test(lower);
   if (!destinations.length && heading === null && !sighted) return null;
   const rank = { city: 0, district: 1, region: 2, area: 3 };
-  const position = [...located].sort((a, b) => rank[a.kind] - rank[b.kind])[0] ?? null;
+  const position = [...located].sort((a, b) => bracketed.has(a) - bracketed.has(b) || rank[a.kind] - rank[b.kind])[0] ?? null;
   const points = [];
   const push = (place, approximate = place.kind === 'region' || place.kind === 'area') => {
     const last = points.at(-1);

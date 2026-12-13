@@ -42,7 +42,8 @@ const trackLayers = new Map();
 const trackColors = { uav: '#c98a22', jet: '#e0559a', missile: '#e0559a' };
 const trackNames = { uav: 'БпЛА', jet: 'Реактивні БпЛА', missile: 'Ракети' };
 const trackChannels = ['radarrussiia', 'locatorru', 'vrv_radar', 'radar_peterburg', 'radar_rostov', 'radar_kaluga', 'Radar_Orel',
-  'radar_omskkk', 'radar_moscoww', 'radar_kras', 'radar_tgn', 'radar_volgograd', 'radar_voronezh', 'radar_tver', 'radar_tuIa'];
+  'radar_omskkk', 'radar_moscoww', 'radar_kras', 'radar_tgn', 'radar_volgograd', 'radar_voronezh', 'radar_tver', 'radar_tuIa',
+  'lpr1_Bryansk_alarm', 'lpr1_Kursk_alarm', 'lpr1_Belgorod_alarm', 'lpr1_Voronezh_alarm', 'lpr1_Rostov_alarm', 'lpr1_Krasnodar_alarm', 'RDFradar'];
 // Own simple silhouettes, nose up; rotated to the course on the map.
 const trackIcons = {
   // Narrow delta wing with wingtip fins, a spine and a pusher propeller, unlike the plane-shaped jet icon.
