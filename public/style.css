@@ -40,16 +40,12 @@ a { color: var(--accent); }
 .radar::before, .radar::after { content: ""; position: absolute; border-radius: 50%; }
 .radar::before { inset: 6px; border: 1px solid #a9ca747c; }
 .radar::after { inset: 13px; background: var(--accent); }
-.header-actions { display: flex; gap: 6px; }
 .sources-button { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 8px 12px; color: var(--muted); }
 .sources-button span { margin-left: 5px; color: var(--accent); }
-.install-button { display: none; color: var(--accent); }
-.install-button.can-install:not([hidden]) { display: inline-flex; }
 main { max-width: 1504px; margin: 0 auto; padding: 34px 24px 28px; }
 .intro { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 24px; }
 h1, h2, p { margin: 0; }
 h1 { font-size: clamp(32px, 4vw, 52px); line-height: 1; letter-spacing: -.045em; font-weight: 750; }
-.intro p { margin-top: 11px; color: var(--muted); }
 .feeds { display: flex; gap: 9px; }
 .feed { display: flex; align-items: center; gap: 9px; padding: 10px 12px; min-width: 131px; border: 1px solid var(--line); background: var(--panel); border-radius: 10px; }
 .feed strong, .clock { display: block; font-size: 12px; }
@@ -126,8 +122,7 @@ dialog li, dialog p { color: #c4cecd; font-size: 14px; line-height: 1.55; margin
   .top { height: 57px; padding: 0 14px; }
   .brand { font-size: 17px; gap: 7px; }
   .radar { width: 32px; flex: none; }
-  .header-actions .sources-button { font-size: 12px; padding-inline: 8px; min-height: 38px; align-items: center; }
-  .install-button:not([hidden]) { display: inline-flex; }
+  .top .sources-button { font-size: 12px; padding-inline: 8px; min-height: 38px; }
   main { padding: 23px 12px 16px; }
   .intro { align-items: flex-start; flex-direction: column; gap: 14px; margin-bottom: 13px; }
   .feeds { width: 100%; }
