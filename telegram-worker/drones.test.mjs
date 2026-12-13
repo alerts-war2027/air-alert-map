@@ -2,7 +2,8 @@
 // Samples are real @radarrussiia posts (October 2025 – December 2026).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseTrack, extractTracks, trackAge, readCount } from './drones.mjs';
+import { parseTrack, extractTracks, trackAge, readCount, dropCleared } from './drones.mjs';
+import { listClears } from './alerts.mjs';
 
 const route = text => parseTrack(text)?.points.map(point => point.name ?? '•');
 
@@ -35,7 +36,6 @@ test('"в вашем направлении" with an origin', () => {
   assert.deepEqual(route('Чебоксары \nРеспублика чувашия \nОпасность по БПЛА \nФиксации БПЛА в вашем направлении от Нижегородской области'), ['Нижегородская область', 'Чебоксары']);
   assert.deepEqual(route('Усть-Луга\nКингисеппский район\nФиксации БПЛА в вашем направлении от акватории Финского залива\nМеры безопасности'), ['Фінська затока', 'Усть-Луга']);
   assert.deepEqual(route('Славянск-на-Кубани\nКраснодарский край\nФиксация от 2 БПЛА в вашем направлении с северо-запада'), ['•', 'Славянск-на-Кубани']);
-  assert.deepEqual(route('Тамань, Волна, Темрюк, Анапа, Краснодарский край - опасность по БПЛА со стороны Азовского моря.'), ['Азовське море', 'Темрюк']);
 });
 
 test('districts, republics and chains', () => {
@@ -104,4 +104,38 @@ test('group size and count', () => {
   assert.deepEqual(size('2 ракеты ПКР летят курсом на Тулу'), ['2', 'several']);
   assert.deepEqual(size('единичные пролеты в сторону Ломоносов'), [null, 'single']);
   assert.deepEqual(size('пролёт БПЛА на север, удаление 12 км'), [null, 'single']);
+});
+
+test('a threat "from the side of" without a course is not a route', () => {
+  for (const text of [
+    'Южные районы Ростовская область\nКраснодарский край от Азовского моря и Ростовской области\n\nПовторно ракетная опасность',
+    'Тамань, Волна, Темрюк, Анапа, Краснодарский край - опасность по БПЛА со стороны Азовского моря.',
+    'Мурманская область - внимание по БПЛА стороны Белого моря, Архангельской области.',
+    'Орловская область, Тульская область - опасность по БПЛА со стороны Курской области.',
+    '🔴 Ростовская область: Ракетная опасность',
+    'Ростовская область\nКраснодарский край\nРеспублика Адыгея\nРакетная опасность',
+    'Краснодарский край - ракетная опасность!',
+  ]) assert.equal(parseTrack(text), null, text);
+  // A reported sighting or a named destination still is.
+  assert.deepEqual(route('Таганрог, Таганрогский залив и далее в направлении Ростов на Дону, Ейск ракетная тревога'), ['Таганрог', 'Ростов-на-Дону']);
+  assert.deepEqual(route('Новороссийск и близлежащие \nКраснодарский край\nФиксации от 4 БПЛА со стороны Азовского моря'), ['Азовське море', 'Новороссийск']);
+});
+
+test('"отбой" removes the tracks of that threat', () => {
+  const now = Date.parse('2026-12-13T12:00:00Z');
+  const at = minutes => now - minutes * 60_000;
+  const posts = [
+    { channel: 'radar_tgn', id: 1, time: at(60), text: 'Таганрог, Таганрогский залив и далее в направлении Ростов на Дону, Ейск ракетная тревога' },
+    { channel: 'radarrussiia', id: 2, time: at(50), text: 'Пролет группы БПЛА г. Котово, Волгоградская область, курсом в направлении Саратов' },
+    { channel: 'radarrussiia', id: 3, time: at(40), text: 'Плюсса, Псковская область - пролёты БПЛА в сторону Луга, Толмачёво, Ленинградская область' },
+  ];
+  const tracks = extractTracks(posts, now);
+  assert.equal(tracks.length, 3);
+  const left = clearText => dropCleared(tracks, listClears([{ id: 9, time: at(10), text: clearText }])).map(track => track.postId);
+  assert.deepEqual(left('Ростовская область - отбой ракетной опасности!'), [2, 3]);
+  assert.deepEqual(left('Краснодарский край\nОтбой ракетной опасности'), [1, 2, 3]);
+  assert.deepEqual(left('Волгоградская область\nОтбой опасности по БПЛА'), [1, 3]);
+  assert.deepEqual(left('Отбой опасности и внимания по БПЛА по ранее объявленным регионам'), [1]);
+  // A clear posted before the track does not remove it.
+  assert.equal(dropCleared(tracks, listClears([{ id: 9, time: at(70), text: 'Ростовская область - отбой ракетной опасности!' }])).length, 3);
 });

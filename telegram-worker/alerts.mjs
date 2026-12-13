@@ -134,6 +134,19 @@ function parseNotice(lines) {
   return { kind, clear, all, regions };
 }
 
+// "Отбой" notices from any channel: { time, kind, all, regions } for clearing drone tracks.
+export function listClears(posts) {
+  const clears = [];
+  for (const post of posts) {
+    const lines = post.text.split('\n').map(normalize).filter(Boolean);
+    const signature = lines.findIndex(line => line.startsWith('радар ') || line.startsWith('наш канал'));
+    if (signature >= 0) lines.splice(signature);
+    const notice = parseNotice(lines);
+    if (notice?.clear) clears.push({ time: post.time, kind: notice.kind, all: notice.all, regions: notice.regions });
+  }
+  return clears;
+}
+
 export function summarizeNotices(posts, now) {
   const states = new Map();
   const reports = new Set();

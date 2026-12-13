@@ -41,7 +41,8 @@ const trackLayers = new Map();
 // Validated pair for the dark map (dataviz validate_palette.js): amber drones, magenta missiles/jets.
 const trackColors = { uav: '#c98a22', jet: '#e0559a', missile: '#e0559a' };
 const trackNames = { uav: 'БпЛА', jet: 'Реактивні БпЛА', missile: 'Ракети' };
-const trackChannels = ['radarrussiia', 'locatorru', 'vrv_radar', 'radar_peterburg', 'radar_rostov', 'radar_kaluga', 'Radar_Orel', 'radar_omskkk'];
+const trackChannels = ['radarrussiia', 'locatorru', 'vrv_radar', 'radar_peterburg', 'radar_rostov', 'radar_kaluga', 'Radar_Orel',
+  'radar_omskkk', 'radar_moscoww', 'radar_kras', 'radar_tgn', 'radar_volgograd', 'radar_voronezh', 'radar_tver', 'radar_tuIa'];
 // Own simple silhouettes, nose up; rotated to the course on the map.
 const trackIcons = {
   // Narrow delta wing with wingtip fins, a spine and a pusher propeller, unlike the plane-shaped jet icon.

@@ -19,6 +19,13 @@ export const trackChannels = [
   'radar_kaluga', // Радар Калуга, 42K
   'Radar_Orel', // Радар. Орёл и область, 3K
   'radar_omskkk', // Радар Омск и область, 34K
+  'radar_moscoww', // Радар Москва, 526K: "ГО Подольск … группа до 12 БПЛА в вашем направлении от Калужской области"
+  'radar_kras', // Радар Краснодар, 60K
+  'radar_tgn', // Таганрог РАДАР, 5K
+  'radar_volgograd', // Радар Волгоград, 96K
+  'radar_voronezh', // Радар Воронеж, 60K
+  'radar_tver', // Радар Тверь, 42K
+  'radar_tuIa', // Радар Тула, 99K (the name has a capital i, not l)
 ];
 const signature = /❗️?\s*Радар |❗️?\s*Подписаться|📲|📡/;
 const headingKm = 70;
@@ -47,6 +54,7 @@ const areas = new Map(Object.entries({
   'каспийского моря': ['Каспійське море', 42.6, 49.0], 'каспийское море': ['Каспійське море', 42.6, 49.0],
   'белого моря': ['Біле море', 65.5, 37.0], 'белое море': ['Біле море', 65.5, 37.0],
   'финского залива': ['Фінська затока', 59.85, 28.0], 'финский залив': ['Фінська затока', 59.85, 28.0],
+  'таганрогский залив': ['Таганрозька затока', 47.1, 38.6], 'азовском море': ['Азовське море', 46.1, 36.9],
   'ладожского озера': ['Ладозьке озеро', 60.9, 31.5], 'ладожское озеро': ['Ладозьке озеро', 60.9, 31.5],
 }));
 // Frequent targets that are not towns in the gazetteer.
@@ -54,6 +62,7 @@ const extra = new Map(Object.entries({
   'усть-луга': ['Усть-Луга', 59.68, 28.4, 'RU-LEN'], 'усть-луги': ['Усть-Луга', 59.68, 28.4, 'RU-LEN'],
   'ломоносов': ['Ломоносов', 59.91, 29.77, 'RU-SPE'], 'ломоносова': ['Ломоносов', 59.91, 29.77, 'RU-SPE'],
   'шимск': ['Шимск', 58.21, 30.72, 'RU-NGR'],
+  'троицк': ['Троицк', 55.48, 37.3, 'RU-MOW'], 'троицкий ао': ['Троицкий АО', 55.4, 37.15, 'RU-MOW'],
   'плюсса': ['Плюсса', 58.43, 29.36, 'RU-PSK'],
 }));
 
@@ -63,7 +72,7 @@ const compassFrom = { севера: 0, 'северо-востока': 45, вос
 function tokenize(text) {
   return [...text.matchAll(/[A-Za-zА-Яа-яЁё0-9]+(?:-[A-Za-zА-Яа-яЁё0-9]+)*|[.,;:!?\n\/«»"()]|\s-\s/g)]
     .map(match => {
-      const raw = match[0].trim() || '-';
+      const raw = match[0] === '\n' ? '\n' : match[0].trim() || '-';
       return { raw, word: norm(raw), upper: /^[А-ЯЁ]/.test(raw) };
     });
 }
@@ -89,7 +98,9 @@ function placeAt(tokens, i, contextRegions, allowAdjectives) {
       const [name, lat, lon, code] = extra.get(key);
       return { end: i + length, place: { kind: 'city', name, lat, lon, region: code } };
     }
-    if (slice[0].upper && cityIndex.has(key) && !/^(район|района|районе|районов|го|округ|округа|область|области)$/.test(next)) {
+    const before = tokens[i - 1];
+    const glued = before?.upper && !/^(го|мо|г|ао)$/.test(before.word) && !placeAt.known?.has(before.word);
+    if (slice[0].upper && !glued && cityIndex.has(key) && !/^(район|района|районе|районов|го|округ|округа|область|области)$/.test(next)) {
       return { end: i + length, place: chooseCity(cityIndex.get(key), contextRegions) };
     }
     if (length === 1 && allowAdjectives && adjectiveIndex.has(key)) {
@@ -146,14 +157,14 @@ function offset(point, bearing, km) {
   };
 }
 
-const filler = new Set(['г', '.', 'примерно', 'предварительно', 'порта', 'нпз', 'города', 'также', 'возможно', 'скорее', 'всего']);
+const filler = new Set(['г', 'го', 'мо', 'ао', '.', 'примерно', 'предварительно', 'порта', 'нпз', 'города', 'также', 'возможно', 'скорее', 'всего']);
 const destMarkers = [
   ['в', 'сторону'], ['в', 'направлении'], ['по', 'направлению'], ['курсом', 'в', 'направлении'],
   ['курс', 'примерно', 'на'], ['курсом', 'на'], ['курс', 'на'], ['далее', 'примерно', 'на'], ['далее', 'на'],
   ['дальше', 'на'], ['летящие', 'на'], ['летят', 'на'], ['на'],
 ];
 const stop = new Set(['.', '\n', ';', '!', '?', '-', 'далее', 'дальше', 'курс', 'курсом', 'возможно', 'с', 'со', 'от', 'на', 'в', 'по']);
-const originMarkers = [['со', 'стороны'], ['стороны'], ['от']];
+const originMarkers = [['со', 'стороны'], ['стороны'], ['от'], ['с']];
 const towardsUs = [['в', 'вашем', 'направлении'], ['по', 'вашему', 'направлению'], ['курс', 'на', 'вас'], ['к', 'вам'], ['в', 'вашу', 'сторону'], ['в', 'нашем', 'направлении'], ['в', 'нашу', 'сторону']];
 
 function matchSeq(tokens, i, seq) {
@@ -213,7 +224,9 @@ export function parseTrack(text) {
       let j = originEnd;
       while (filler.has(tokens[j]?.word) || tokens[j]?.word === 'акватории') j++;
       const found = placeAt(tokens, j, contextRegions, allowAdjectives);
-      if (found?.place && !origin) { origin = found.place; i = found.end; continue; }
+      // Bare "с" only for seas ("с Азовского моря"): "на стыке с Курской областью" is not an origin.
+      const bare = tokens[i].word === 'с';
+      if (found?.place && !origin && (!bare || found.place.kind === 'area')) { origin = found.place; i = found.end; continue; }
     }
     if (tokens[i].word === 'с' || tokens[i].word === 'со') {
       const from = readCompass(tokens, i + 1, compassFrom);
@@ -222,7 +235,7 @@ export function parseTrack(text) {
     const destEnd = destMarkers.map(seq => matchSeq(tokens, i, seq)).find(end => end > 0);
     if (destEnd) {
       let j = destEnd;
-      while (filler.has(tokens[j]?.word)) j++;
+      while (filler.has(tokens[j]?.word) || tokens[j]?.word === '\n') j++;
       const bearing = readCompass(tokens, j, compass);
       if (bearing) { heading ??= bearing.bearing; i = bearing.end; continue; }
       // The first known place of the list; unknown villages before it are skipped
@@ -238,6 +251,7 @@ export function parseTrack(text) {
         destinations.push(found.place);
         // Skip the rest of the list ("в сторону Луга, Толмачёво, Ленинградская область").
         i = found.end;
+        if (tokens[i]?.word === '(') while (i < tokens.length && tokens[i].word !== ')') i++;
         while (i < tokens.length && (tokens[i].word === ',' || tokens[i].word === '/' || tokens[i].word === 'и')) {
           const more = placeAt(tokens, i + 1, contextRegions, allowAdjectives);
           if (!more) break;
@@ -253,6 +267,11 @@ export function parseTrack(text) {
     } else i++;
   }
 
+  // "Ракетная опасность ... от Азовского моря", "опасность по БПЛА со стороны X" name only the side the
+  // threat comes from. Without a destination, a compass course or a reported sighting ("пролёт",
+  // "фиксация", "летят") nothing actually moved, so no route is drawn: the region alert covers it.
+  const sighted = /пролет|фиксац|летят|летит|летящ|идут|идет|пошл|прош(?:ел|ла|ли|ло)|движ|(?<![а-я])курс(?:ом)?(?![а-я])|в вашем направлении|в вашу сторону/.test(lower);
+  if (!destinations.length && heading === null && !sighted) return null;
   const rank = { city: 0, district: 1, region: 2, area: 3 };
   const position = [...located].sort((a, b) => rank[a.kind] - rank[b.kind])[0] ?? null;
   const points = [];
@@ -312,4 +331,16 @@ export function extractTracks(posts, now) {
       time: new Date(post.time).toISOString(), ...track, text });
   }
   return tracks.map(({ route, at, ...track }) => track);
+}
+
+// A track ends when its threat is called off later: "Отбой ракетной опасности" in a region the
+// track touches, or "по всем ранее объявленным регионам". Jets count as the missile threat.
+export function dropCleared(tracks, clears) {
+  return tracks.filter(track => {
+    const time = Date.parse(track.time);
+    const kind = track.kind === 'uav' ? 'uav' : 'missile';
+    const regions = new Set(track.points.map(point => point.region).filter(Boolean));
+    return !clears.some(clear => clear.time > time && (clear.kind === kind || (kind === 'missile' && clear.kind === 'air'))
+      && (clear.all || [...clear.regions].some(code => regions.has(code))));
+  });
 }
