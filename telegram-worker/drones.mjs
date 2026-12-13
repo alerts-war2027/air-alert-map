@@ -7,7 +7,8 @@
 // so a village the gazetteer does not know falls back to its region (marked approximate).
 import { cities, regions } from './places.mjs';
 
-export const trackAge = 3 * 60 * 60 * 1000;
+// How long a reported route stays on the map. Change here and `trackWindow` in public/app.js.
+export const trackAge = 60 * 60 * 1000;
 // Public channels whose posts follow the same "place - direction" style. @radarrussiia also
 // feeds the alert states; the others only add tracks. Numbers are subscribers in December 2026.
 export const trackChannels = [

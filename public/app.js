@@ -95,6 +95,9 @@ let selectedRegion = null;
 let activeTooltip = null;
 let listSignature;
 const maxFeedAge = 180_000;
+// Routes older than this are not shown (the Worker uses the same window, `trackAge` in drones.mjs).
+const trackWindow = 60 * 60_000;
+const trackWindowLabel = trackWindow >= 3_600_000 ? trackWindow / 3_600_000 + ' год' : trackWindow / 60_000 + ' хв';
 // Last good Russian snapshot is kept in the browser and shown (marked as delayed, with its time) when the
 // Worker or Telegram does not answer, instead of an empty map. Older than 6 hours it is not shown.
 const keptSnapshotAge = 6 * 60 * 60_000;
@@ -378,7 +381,9 @@ function trackPopup(track) {
 }
 
 function allTracks() {
-  return showTracks && country !== 'UA' && hasData(feeds.RU) ? feeds.RU.tracks ?? [] : [];
+  if (!showTracks || country === 'UA' || !hasData(feeds.RU)) return [];
+  // Delayed data may hold routes that are already too old.
+  return (feeds.RU.tracks ?? []).filter(track => Date.now() - track.time <= trackWindow);
 }
 
 function visibleTracks() {
@@ -397,7 +402,8 @@ function renderTracks() {
   trackLayers.clear();
   for (const track of shown) {
     const age = now - track.time;
-    const opacity = age < 1_800_000 ? 0.95 : age < 5_400_000 ? 0.7 : 0.45;
+    // Fades with age: the first third of the window bright, the last third faint.
+    const opacity = age < trackWindow / 3 ? 0.95 : age < trackWindow * 2 / 3 ? 0.7 : 0.45;
     const color = trackColors[track.kind];
     const latLngs = track.points.map(({ lat, lon }) => L.latLng(lat, lon < 0 ? lon + 360 : lon));
     const approximate = track.points.some(point => point.approximate);
@@ -460,7 +466,7 @@ function topCounts(values, limit) {
 function trackAnalytics(rows) {
   const stats = rows.map(routeStats);
   const section = element('section', 'group analytics');
-  section.append(element('h3', '', 'Аналітика маршрутів · 3 год'));
+  section.append(element('h3', '', 'Аналітика маршрутів · ' + trackWindowLabel));
   const tiles = element('div', 'stat-tiles');
   const drones = rows.filter(track => track.kind === 'uav').length;
   const declared = rows.reduce((sum, track) => sum + (track.count ?? 0), 0);
@@ -498,11 +504,12 @@ function trackAnalytics(rows) {
     section.append(element('p', 'analytics-line', 'Звідки: ' + origins.map(([code, count]) => label(code) + ' (' + count + ')').join(', ')));
   }
 
-  // Half-hour slots aligned to :00 and :30; the last one is still running.
-  const now = Math.ceil(Date.now() / 1_800_000) * 1_800_000;
+  // Six slots across the window, aligned to whole minutes of Kyiv time; the last one is still running.
+  const slot = trackWindow / 6;
+  const now = Math.ceil(Date.now() / slot) * slot;
   const slots = [5, 4, 3, 2, 1, 0].map(index => {
-    const end = now - index * 1_800_000;
-    const start = end - 1_800_000;
+    const end = now - index * slot;
+    const start = end - slot;
     const count = rows.filter(track => track.time > start && track.time <= end).length;
     return { name: 'з ' + time.format(start), count, title: time.format(start) + '–' + time.format(end) + ' (Київ): ' + count };
   });
@@ -510,7 +517,7 @@ function trackAnalytics(rows) {
     .filter(row => row.count);
   section.append(element('p', 'analytics-line', 'Розмір груп'));
   section.append(bars(bySize, rows.length));
-  section.append(element('p', 'analytics-line', 'Активність по 30 хв (Київ)'));
+  section.append(element('p', 'analytics-line', 'Активність по ' + slot / 60_000 + ' хв (Київ)'));
   section.append(bars(slots, Math.max(1, ...slots.map(slot => slot.count))));
   section.append(element('p', 'empty', 'Оцінка за текстами публічних каналів; пунктирні (приблизні) маршрути враховано.'));
   return section;
@@ -597,7 +604,7 @@ function render() {
   }
   if (showTracks && country !== 'UA') {
     const group = element('section', 'group');
-    group.append(element('h3', '', 'Рух БпЛА · 3 год'));
+    group.append(element('h3', '', 'Рух БпЛА · ' + trackWindowLabel));
     const filters = element('div', 'size-filter');
     filters.setAttribute('role', 'group');
     filters.setAttribute('aria-label', 'Розмір груп');
@@ -618,7 +625,7 @@ function render() {
     if (!trackRows.length) {
       group.append(element('p', 'empty', feeds.RU.status !== 'fresh' ? 'Актуальні дані джерела недоступні.'
         : hidden ? 'Немає маршрутів такого розміру; ще ' + hidden + ' менших приховано фільтром.'
-          : 'За останні 3 години канали не повідомляли напрямків руху.'));
+          : 'За останню ' + (trackWindow === 3_600_000 ? 'годину' : trackWindowLabel) + ' канали не повідомляли напрямків руху.'));
     } else if (hidden) {
       group.append(element('p', 'empty', 'Приховано фільтром: ' + hidden + '.'));
     }
