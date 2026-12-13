@@ -240,6 +240,12 @@ function focusRegion(code) {
 }
 
 const list = document.getElementById('alert-list');
+const legendToggle = document.getElementById('legend-toggle');
+legendToggle.onclick = () => {
+  const expanded = legendToggle.getAttribute('aria-expanded') !== 'true';
+  legendToggle.setAttribute('aria-expanded', String(expanded));
+  legendToggle.textContent = expanded ? 'Згорнути позначення' : 'Позначення';
+};
 const alertsToggle = document.getElementById('alerts-toggle');
 alertsToggle.onclick = () => {
   const expanded = alertsToggle.getAttribute('aria-expanded') !== 'true';

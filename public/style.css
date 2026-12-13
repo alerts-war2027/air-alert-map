@@ -74,7 +74,8 @@ h1 { font-size: clamp(32px, 4vw, 52px); line-height: 1; letter-spacing: -.045em;
   white-space: nowrap;
 }
 .city-label::before { display: inline-block; margin: 0 3px 2px 0; width: 3px; height: 3px; background: #e1e7e4; border-radius: 50%; content: ""; }
-.filters, .map-controls, .legend, .map-message { position: absolute; z-index: 500; }
+.filters, .map-controls, .legend, .legend-toggle, .map-message { position: absolute; z-index: 500; }
+.legend-toggle { display: none; }
 .filters { top: 14px; left: 14px; display: flex; gap: 3px; padding: 4px; border: 1px solid #3d4948; border-radius: 9px; background: #161d1ef5; }
 .filters button { border: 0; background: transparent; color: #c9d3d3; min-height: 34px; border-radius: 5px; padding: 0 13px; font-size: 13px; font-weight: 650; }
 .filters button[aria-pressed="true"] { background: var(--accent); color: #202918; }
@@ -138,5 +139,7 @@ dialog li, dialog p { color: #c4cecd; font-size: 14px; line-height: 1.55; margin
   .sidebar-head h2 { margin-right: auto; }
   #alerts-toggle { display: block; min-height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; background: transparent; color: var(--accent); font-size: 13px; }
   .sidebar-head:has(#alerts-toggle[aria-expanded="false"]) ~ .alert-list { display: none; }
-  .legend { right: 10px; left: 10px; bottom: 20px; }
+  .legend-toggle { display: block; bottom: 20px; left: 10px; min-height: 40px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: #161d1ef5; font-size: 12px; font-weight: 650; }
+  .legend { right: 10px; left: 10px; bottom: 66px; }
+  .legend-toggle[aria-expanded="false"] + .legend { display: none; }
 }

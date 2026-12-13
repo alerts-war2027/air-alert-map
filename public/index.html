@@ -11,10 +11,10 @@
   <link rel="icon" type="image/png" href="./icon-192.png">
   <link rel="apple-touch-icon" href="./icon-180.png">
   <link rel="stylesheet" href="./leaflet.css">
-  <link rel="stylesheet" href="./style.css?v=6">
+  <link rel="stylesheet" href="./style.css?v=7">
   <script src="./leaflet.js" defer></script>
   <script src="./regions.js" defer></script>
-  <script src="./app.js?v=7" defer></script>
+  <script src="./app.js?v=8" defer></script>
   <script src="./install.js" defer></script>
 </head>
 <body>
@@ -50,7 +50,8 @@
           <button id="reset" type="button" aria-label="Повернутися до огляду">⌖</button>
         </div>
         <div id="map-message" class="map-message" role="status">Завантаження меж регіонів…</div>
-        <div class="legend">
+        <button class="legend-toggle" id="legend-toggle" type="button" aria-expanded="false" aria-controls="legend">Позначення</button>
+        <div class="legend" id="legend">
           <span><i class="swatch air"></i> Повітряна / ракетна</span>
           <span><i class="swatch uav"></i> Загроза БпЛА</span>
           <span><i class="swatch intercept"></i> Повідомлення про збиття БпЛА</span>
