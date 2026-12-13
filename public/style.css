@@ -91,6 +91,7 @@ h1 { font-size: clamp(32px, 4vw, 52px); line-height: 1; letter-spacing: -.045em;
 .intercept { background: transparent; border: 1px dashed #8dd7ed; }
 .map-message { left: 50%; top: 50%; transform: translate(-50%, -50%); width: max-content; max-width: 85%; text-align: center; padding: 10px 14px; border-radius: 8px; background: #161d1ef5; color: #dbe3e3; }
 .sidebar { display: flex; flex-direction: column; min-height: 0; }
+#alerts-toggle { display: none; }
 .sidebar-head { padding: 17px 15px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
 h2 { font-size: 17px; letter-spacing: -.01em; }
 .total { min-width: 29px; text-align: center; padding: 4px 8px; border-radius: 6px; font-size: 13px; font-weight: 700; color: var(--accent); background: #303c27; }
@@ -132,6 +133,10 @@ dialog li, dialog p { color: #c4cecd; font-size: 14px; line-height: 1.55; margin
   .feed { flex: 1; min-width: 0; }
   .dashboard { grid-template-columns: minmax(0, 1fr); height: auto; }
   .map-panel { height: clamp(350px, 59vh, 530px); height: clamp(350px, 59dvh, 530px); }
-  .sidebar { min-height: 200px; max-height: 450px; }
+  .sidebar { max-height: 450px; }
+  .sidebar-head { gap: 10px; }
+  .sidebar-head h2 { margin-right: auto; }
+  #alerts-toggle { display: block; min-height: 38px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; background: transparent; color: var(--accent); font-size: 13px; }
+  .sidebar-head:has(#alerts-toggle[aria-expanded="false"]) ~ .alert-list { display: none; }
   .legend { right: 10px; left: 10px; bottom: 20px; }
 }

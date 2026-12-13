@@ -240,6 +240,12 @@ function focusRegion(code) {
 }
 
 const list = document.getElementById('alert-list');
+const alertsToggle = document.getElementById('alerts-toggle');
+alertsToggle.onclick = () => {
+  const expanded = alertsToggle.getAttribute('aria-expanded') !== 'true';
+  alertsToggle.setAttribute('aria-expanded', String(expanded));
+  alertsToggle.textContent = expanded ? 'Згорнути' : 'Показати';
+};
 function render() {
   for (const [code, layer] of regions) layer.setStyle(regionStyle(code));
   renderDistricts();

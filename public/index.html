@@ -11,10 +11,10 @@
   <link rel="icon" type="image/png" href="./icon-192.png">
   <link rel="apple-touch-icon" href="./icon-180.png">
   <link rel="stylesheet" href="./leaflet.css">
-  <link rel="stylesheet" href="./style.css?v=5">
+  <link rel="stylesheet" href="./style.css?v=6">
   <script src="./leaflet.js" defer></script>
   <script src="./regions.js" defer></script>
-  <script src="./app.js?v=5" defer></script>
+  <script src="./app.js?v=6" defer></script>
   <script src="./install.js" defer></script>
 </head>
 <body>
@@ -62,6 +62,7 @@
         <div class="sidebar-head">
           <h2 id="alerts-title">Активні тривоги</h2>
           <span id="total" class="total" aria-label="Кількість актуальних регіонів">—</span>
+          <button id="alerts-toggle" type="button" aria-expanded="false" aria-controls="alert-list">Показати</button>
         </div>
         <div id="alert-list" class="alert-list"></div>
         <p class="caution">Для рішень щодо безпеки орієнтуйтеся на офіційні сигнали оповіщення.</p>
