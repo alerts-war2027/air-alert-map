@@ -44,7 +44,9 @@ const trackNames = { uav: 'БпЛА', jet: 'Реактивні БпЛА', missil
 const trackChannels = ['radarrussiia', 'locatorru', 'vrv_radar', 'radar_peterburg', 'radar_rostov', 'radar_kaluga', 'Radar_Orel', 'radar_omskkk'];
 // Own simple silhouettes, nose up; rotated to the course on the map.
 const trackIcons = {
-  uav: '<path d="M12 2.5 13.3 9 21.5 17.5V19.5L13.3 16V19.5L15.5 21.5H8.5L10.7 19.5V16L2.5 19.5V17.5L10.7 9Z"/>',
+  // Narrow delta wing with wingtip fins, a spine and a pusher propeller, unlike the plane-shaped jet icon.
+  uav: '<path d="M12 1.2C12.8 1.2 13.3 2.4 13.6 3.8L19.6 16.4V13.4H20.9V19.2L13.4 17.4L12 18.4L10.6 17.4L3.1 19.2V13.4H4.4V16.4L10.4 3.8C10.7 2.4 11.2 1.2 12 1.2Z"/>'
+    + '<path d="M12 4.5V16.5" style="stroke:#5a3c08;stroke-width:1.4;fill:none"/><ellipse cx="12" cy="20.3" rx="2.6" ry=".9"/>',
   jet: '<path d="M12 1.5C12.9 3 13.2 5 13.2 7.5L19.5 15.5V17.5L13.2 14V19L15 21V22.5L12 21.5 9 22.5V21L10.8 19V14L4.5 17.5V15.5L10.8 7.5C10.8 5 11.1 3 12 1.5Z"/>',
   missile: '<path d="M12 1C13.3 2.6 13.6 4.6 13.6 6.5V16.5L16.5 20.5V22H13.6V20.5H10.4V22H7.5V20.5L10.4 16.5V6.5C10.4 4.6 10.7 2.6 12 1Z"/>',
 };
