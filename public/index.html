@@ -11,10 +11,10 @@
   <link rel="icon" type="image/png" href="./icon-192.png">
   <link rel="apple-touch-icon" href="./icon-180.png">
   <link rel="stylesheet" href="./leaflet.css">
-  <link rel="stylesheet" href="./style.css?v=8">
+  <link rel="stylesheet" href="./style.css?v=9">
   <script src="./leaflet.js" defer></script>
   <script src="./regions.js" defer></script>
-  <script src="./app.js?v=10" defer></script>
+  <script src="./app.js?v=11" defer></script>
 </head>
 <body>
   <header class="top">
@@ -43,6 +43,7 @@
           <button id="zoom-in" type="button" aria-label="Збільшити">+</button>
           <button id="zoom-out" type="button" aria-label="Зменшити">−</button>
           <button id="reset" type="button" aria-label="Повернутися до огляду">⌖</button>
+          <button id="tracks-toggle" type="button" aria-pressed="true" aria-label="Рух БпЛА над Росією" title="Рух БпЛА над Росією">➶</button>
         </div>
         <div id="map-message" class="map-message" role="status">Завантаження меж регіонів…</div>
         <button class="legend-toggle" id="legend-toggle" type="button" aria-expanded="false" aria-controls="legend">Позначення</button>
@@ -50,6 +51,10 @@
           <span><i class="swatch air"></i> Повітряна / ракетна</span>
           <span><i class="swatch uav"></i> Загроза БпЛА</span>
           <span><i class="swatch intercept"></i> Повідомлення про збиття БпЛА</span>
+          <span><i class="swatch track-line"></i> Маршрут за дописами (3 год)</span>
+          <span><i class="legend-icon" data-track-icon="uav"></i> БпЛА</span>
+          <span><i class="legend-icon" data-track-icon="jet"></i> Реактивний БпЛА</span>
+          <span><i class="legend-icon" data-track-icon="missile"></i> Ракета</span>
           <span><i class="swatch partial"></i> Тривога в частині області</span>
           <span><i class="swatch unknown"></i> Немає повідомлень або даних</span>
         </div>
@@ -71,6 +76,7 @@
     <ul>
       <li>Україна — <a href="https://tryvoha.online/en/api" target="_blank" rel="noopener noreferrer">Tryvoha.online</a>. Автоматична перевірка кожні 30 секунд.</li>
       <li>Росія — публічні дописи в Telegram-каналі <a href="https://t.me/radarrussiia" target="_blank" rel="noopener noreferrer">@radarrussiia</a>. Блакитний контур означає повідомлення про збиття в регіоні за останні 30 хвилин.</li>
+      <li>Рух БпЛА — дописи того ж каналу з напрямком («в сторону…», «курсом на…», «на северо-запад») за останні 3 години. Точки — міста з довідника <a href="https://www.npmjs.com/package/russia-cities-data" target="_blank" rel="noopener noreferrer">russia-cities-data</a>; невідоме село замінюється центром регіону, тому такі лінії пунктирні й приблизні.</li>
       <li>Межі областей — <a href="https://www.geoboundaries.org/" target="_blank" rel="noopener noreferrer">geoBoundaries</a>, OpenStreetMap та Wambacher. Межі районів України — <a href="https://github.com/slawomirmatuszak/ukrainian_geodata" target="_blank" rel="noopener noreferrer">Ukrainian GeoJSON Data</a>. Підкладка — <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener noreferrer">Natural Earth</a>.</li>
     </ul>
     <p>Час відображається за Києвом. Джерела можуть охоплювати регіони нерівномірно й отримувати повідомлення із затримкою.</p>

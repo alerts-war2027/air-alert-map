@@ -77,8 +77,8 @@ test('free text and unclear posts are ignored', () => {
   ]), {});
 });
 
-test('occupied Ukrainian regions are not mapped to Russia', () => {
-  assert.deepEqual(active([post('Республика Крым\nБелгородская область\nОпасность по БПЛА')]), { 'RU-BEL': 'uav' });
+test('Crimea is shown as Ukraine, not as a Russian region', () => {
+  assert.deepEqual(active([post('Республика Крым\nБелгородская область\nОпасность по БПЛА')]), { 'UA-43': 'uav', 'RU-BEL': 'uav' });
 });
 
 test('shoot-down reports keep only the region', () => {

@@ -1,12 +1,12 @@
 import { summarizeNotices, maxAlertAge } from './alerts.mjs';
+import { extractTracks, trackChannels, trackAge } from './drones.mjs';
 
 const channel = 'radarrussiia';
-const preview = 'https://telegram.me/s/' + channel;
 const pollInterval = 45;
 const headers = { 'Access-Control-Allow-Origin': '*' };
 
-async function readPage(before) {
-  const url = new URL(preview);
+async function readPage(before, from = channel) {
+  const url = new URL('https://telegram.me/s/' + from);
   if (before) url.searchParams.set('before', before);
   const response = await fetch(url, { signal: AbortSignal.timeout(8_000) });
   if (!response.ok || !response.headers.get('Content-Type')?.includes('text/html')) {
@@ -19,8 +19,8 @@ async function readPage(before) {
     .on('.tgme_widget_message[data-post]', {
       element(element) {
         const [name, id] = element.getAttribute('data-post').split('/');
-        if (name !== channel || !/^\d+$/.test(id)) return;
-        current = { id: Number(id), time: null, text: '' };
+        if (name.toLowerCase() !== from.toLowerCase() || !/^\d+$/.test(id)) return;
+        current = { channel: from, id: Number(id), time: null, text: '' };
         ids.push(current.id);
         element.onEndTag(() => {
           if (current?.text && current.time) posts.push(current);
@@ -44,10 +44,25 @@ async function readPage(before) {
   return { posts, oldestId: Math.min(...ids) };
 }
 
+// Other public channels: up to 3 preview pages each, until posts are older than the track window.
+// A channel that fails or has nothing recent only drops its own tracks.
+async function readChannel(name, now) {
+  const posts = [];
+  let before;
+  for (let page = 0; page < 3; page++) {
+    const batch = await readPage(before, name);
+    posts.push(...batch.posts);
+    if (batch.posts.some(post => post.time <= now - trackAge) || before === batch.oldestId) break;
+    before = batch.oldestId;
+  }
+  return posts;
+}
+
 let snapshotRequest;
 async function readTelegram() {
   const posts = new Map();
   const now = Date.now();
+  const others = Promise.allSettled(trackChannels.filter(name => name !== channel).map(name => readChannel(name, now)));
   let before;
   for (let page = 0; page < 10; page++) {
     const batch = await readPage(before);
@@ -55,10 +70,12 @@ async function readTelegram() {
     if (batch.posts.some(post => post.time <= now - maxAlertAge) || before === batch.oldestId) break;
     before = batch.oldestId;
   }
+  const extra = (await others).flatMap(result => result.status === 'fulfilled' ? result.value : []);
   return {
     updated: new Date().toISOString(),
     channel,
     ...summarizeNotices([...posts.values()], now),
+    tracks: extractTracks([...posts.values(), ...extra], now),
   };
 }
 

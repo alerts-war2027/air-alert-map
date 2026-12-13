@@ -86,6 +86,13 @@ h1 { font-size: clamp(32px, 4vw, 52px); line-height: 1; letter-spacing: -.045em;
 .unknown { --status: #647777; }
 .partial { background: transparent; border: 1px dashed var(--uav); }
 .intercept { background: transparent; border: 1px dashed #8dd7ed; }
+.track-line { width: 16px; height: 0; border-radius: 0; background: none; border-top: 2px solid #c98a22; position: relative; }
+.track-line::after { content: ''; position: absolute; right: -3px; top: -5px; border: 4px solid transparent; border-left: 6px solid #c98a22; }
+.track { border-radius: 50%; }
+.track-head svg { width: 26px; height: 26px; display: block; stroke: #101617; stroke-width: 1.1; stroke-linejoin: round; filter: drop-shadow(0 0 2px #000c); }
+.track-text { white-space: pre-line; color: #c9d3d3; font-size: 11px; }
+#tracks-toggle { font-size: 18px; }
+#tracks-toggle[aria-pressed="true"] { background: #3d321a; border-color: #c98a22; color: #f0c069; }
 .map-message { left: 50%; top: 50%; transform: translate(-50%, -50%); width: max-content; max-width: 85%; text-align: center; padding: 10px 14px; border-radius: 8px; background: #161d1ef5; color: #dbe3e3; }
 .sidebar { display: flex; flex-direction: column; min-height: 0; }
 #alerts-toggle { display: none; }
@@ -138,3 +145,15 @@ dialog li, dialog p { color: #c4cecd; font-size: 14px; line-height: 1.55; margin
   .legend { right: 10px; left: 10px; bottom: 66px; }
   .legend-toggle[aria-expanded="false"] + .legend { display: none; }
 }
+.analytics .analytics-line { color: #d4dada; font-size: 12px; margin: 10px 3px 5px; }
+.stat-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.stat-tile { border: 1px solid var(--line); border-radius: 7px; padding: 7px 8px; }
+.stat-tile b { display: block; font-size: 17px; color: #e8eceb; font-variant-numeric: tabular-nums; }
+.stat-tile small { display: block; color: var(--muted); font-size: 10.5px; line-height: 1.3; margin-top: 2px; }
+.bars { display: grid; gap: 4px; margin: 0 3px; }
+.bar-row { display: grid; grid-template-columns: minmax(64px, 38%) 1fr 22px; align-items: center; gap: 7px; font-size: 11px; color: #c9d3d3; min-height: 16px; }
+.bar-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar-track { height: 8px; }
+.bar-fill { display: block; height: 100%; background: #c98a22; border-radius: 0 4px 4px 0; }
+.bar-value { text-align: right; font-variant-numeric: tabular-nums; color: #e8eceb; }
+.legend-icon svg { width: 14px; height: 14px; display: block; }

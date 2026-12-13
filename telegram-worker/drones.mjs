@@ -1,0 +1,290 @@
+// Drone tracks from public @radarrussiia posts such as
+//   "Плюсса, Псковская область - пролёты БПЛА в сторону Луга, Толмачёво, Ленинградская область"
+//   "Устюженский район, Вологодская область\nФиксация группы БПЛА курс на восток-северо-восток"
+//   "Кострома\nКостромская область\nФиксации в вашем направлении от Ярославская область"
+// Each such post becomes a short polyline: where the drones were seen and where they head.
+// Only towns from a bundled gazetteer, region capitals and a few seas are used as points,
+// so a village the gazetteer does not know falls back to its region (marked approximate).
+import { cities, regions } from './places.mjs';
+
+export const trackAge = 3 * 60 * 60 * 1000;
+// Public channels whose posts follow the same "place - direction" style. @radarrussiia also
+// feeds the alert states; the others only add tracks. Numbers are subscribers in December 2026.
+export const trackChannels = [
+  'radarrussiia', // Радар по всей России, ~ the main source
+  'locatorru', // Локатор России, 242K
+  'vrv_radar', // Радар ВРВ • Оповещения по тылу, 282K
+  'radar_peterburg', // Радар Питер и Ленинградская область, 233K
+  'radar_rostov', // Радар Р.О, 25K
+  'radar_kaluga', // Радар Калуга, 42K
+  'Radar_Orel', // Радар. Орёл и область, 3K
+  'radar_omskkk', // Радар Омск и область, 34K
+];
+const signature = /❗️?\s*Радар |❗️?\s*Подписаться|📲|📡/;
+const headingKm = 70;
+
+const norm = text => text.toLowerCase().replace(/ё/g, 'е').replace(/[–—]/g, '-');
+
+const cityIndex = new Map();
+for (const [name, lat, lon, region, population, forms] of cities) {
+  for (const form of new Set([norm(name), ...(forms ? forms.split('|') : [])])) {
+    const list = cityIndex.get(form) ?? [];
+    list.push({ kind: 'city', name, lat, lon, region, population });
+    cityIndex.set(form, list);
+  }
+}
+const regionIndex = new Map();
+const adjectiveIndex = new Map();
+for (const [name, lat, lon, code, forms, adjectives] of regions) {
+  const place = { kind: 'region', name, lat, lon, region: code };
+  for (const form of forms.split('|')) if (form) regionIndex.set(form, place);
+  for (const form of adjectives.split('|')) if (form) adjectiveIndex.set(form, place);
+}
+const areas = new Map(Object.entries({
+  'азовского моря': ['Азовське море', 46.1, 36.9], 'азовское море': ['Азовське море', 46.1, 36.9],
+  'таганрогского залива': ['Таганрозька затока', 47.1, 38.6],
+  'черного моря': ['Чорне море', 43.6, 37.2], 'черное море': ['Чорне море', 43.6, 37.2], 'моря': null,
+  'каспийского моря': ['Каспійське море', 42.6, 49.0], 'каспийское море': ['Каспійське море', 42.6, 49.0],
+  'белого моря': ['Біле море', 65.5, 37.0], 'белое море': ['Біле море', 65.5, 37.0],
+  'финского залива': ['Фінська затока', 59.85, 28.0], 'финский залив': ['Фінська затока', 59.85, 28.0],
+  'ладожского озера': ['Ладозьке озеро', 60.9, 31.5], 'ладожское озеро': ['Ладозьке озеро', 60.9, 31.5],
+}));
+// Frequent targets that are not towns in the gazetteer.
+const extra = new Map(Object.entries({
+  'усть-луга': ['Усть-Луга', 59.68, 28.4, 'RU-LEN'], 'усть-луги': ['Усть-Луга', 59.68, 28.4, 'RU-LEN'],
+  'ломоносов': ['Ломоносов', 59.91, 29.77, 'RU-SPE'], 'ломоносова': ['Ломоносов', 59.91, 29.77, 'RU-SPE'],
+  'шимск': ['Шимск', 58.21, 30.72, 'RU-NGR'],
+  'плюсса': ['Плюсса', 58.43, 29.36, 'RU-PSK'],
+}));
+
+const compass = { север: 0, 'северо-восток': 45, восток: 90, 'юго-восток': 135, юг: 180, 'юго-запад': 225, запад: 270, 'северо-запад': 315 };
+const compassFrom = { севера: 0, 'северо-востока': 45, востока: 90, 'юго-востока': 135, юга: 180, 'юго-запада': 225, запада: 270, 'северо-запада': 315 };
+
+function tokenize(text) {
+  return [...text.matchAll(/[A-Za-zА-Яа-яЁё0-9]+(?:-[A-Za-zА-Яа-яЁё0-9]+)*|[.,;:!?\n\/«»"()]|\s-\s/g)]
+    .map(match => {
+      const raw = match[0].trim() || '-';
+      return { raw, word: norm(raw), upper: /^[А-ЯЁ]/.test(raw) };
+    });
+}
+
+function chooseCity(list, contextRegions) {
+  return list.find(place => contextRegions.has(place.region))
+    ?? list.reduce((best, place) => (place.population > best.population ? place : best));
+}
+
+// Longest place name starting at token i: up to 6 tokens ("Республика Северная Осетия - Алания").
+function placeAt(tokens, i, contextRegions, allowAdjectives) {
+  for (let length = Math.min(6, tokens.length - i); length >= 1; length--) {
+    const slice = tokens.slice(i, i + length);
+    if (slice.some(token => token.word === '\n' || token.word === ',' || token.word === '.')) continue;
+    const key = slice.map(token => token.word).join(' ');
+    const next = tokens[i + length]?.word ?? '';
+    const area = areas.get(key);
+    if (area) return { end: i + length, place: { kind: 'area', name: area[0], lat: area[1], lon: area[2] } };
+    if (area === null) return { end: i + length, place: null };
+    const region = regionIndex.get(key) ?? regionIndex.get(key.replace(/^республик[аиеу] /, ''));
+    if (region) return { end: i + length, place: region };
+    if (extra.has(key)) {
+      const [name, lat, lon, code] = extra.get(key);
+      return { end: i + length, place: { kind: 'city', name, lat, lon, region: code } };
+    }
+    if (slice[0].upper && cityIndex.has(key) && !/^(район|района|районе|районов|го|округ|округа|область|области)$/.test(next)) {
+      return { end: i + length, place: chooseCity(cityIndex.get(key), contextRegions) };
+    }
+    if (length === 1 && allowAdjectives && adjectiveIndex.has(key)) {
+      return { end: i + 1, place: adjectiveIndex.get(key) };
+    }
+    // "Кингисеппский район", "Киришского района" → the town the district is named after.
+    if (length === 1 && /^(район|района|районе|районов|районы)$/.test(next) || (length === 1 && next === 'и' && /(ского|ский)$/.test(key))) {
+      const stem = key.replace(/(ского|скому|ским|ском|ский)$/, '');
+      if (stem !== key && stem.length >= 4) {
+        const hits = cities.filter(([name, , , code]) => (!contextRegions.size || contextRegions.has(code))
+          && norm(name).startsWith(stem) && norm(name).length - stem.length <= 2);
+        if (hits.length === 1) {
+          const [name, lat, lon, code] = hits[0];
+          return { end: next.startsWith('район') ? i + 2 : i + 1, place: { kind: 'district', name: name + ' (район)', lat, lon, region: code } };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function readCompass(tokens, i, table) {
+  const found = [];
+  let j = i;
+  while (j < tokens.length) {
+    const word = tokens[j].word;
+    if (Object.hasOwn(table, word)) {
+      found.push(table[word]);
+      j++;
+    } else if (/^[а-яё]+-[а-яё]+-[а-яё]+$/.test(word)) { // "восток-северо-восток"
+      const [first, ...rest] = word.split('-');
+      const second = rest.join('-');
+      if (!Object.hasOwn(table, first) || !Object.hasOwn(table, second)) break;
+      found.push(table[first], table[second]);
+      j++;
+    } else if ((word === '/' || word === ',') && found.length && Object.hasOwn(table, tokens[j + 1]?.word)) {
+      j++;
+    } else break;
+  }
+  if (!found.length) return null;
+  // Mean of neighbouring bearings: "север/северо-запад" → 337.5.
+  const x = found.reduce((sum, b) => sum + Math.sin(b * Math.PI / 180), 0);
+  const y = found.reduce((sum, b) => sum + Math.cos(b * Math.PI / 180), 0);
+  if (Math.hypot(x, y) < 0.3 * found.length) return null;
+  return { end: j, bearing: (Math.atan2(x, y) * 180 / Math.PI + 360) % 360 };
+}
+
+function offset(point, bearing, km) {
+  const lat = point.lat * Math.PI / 180;
+  const b = bearing * Math.PI / 180;
+  return {
+    lat: point.lat + km / 111.2 * Math.cos(b),
+    lon: point.lon + km / (111.2 * Math.cos(lat)) * Math.sin(b),
+  };
+}
+
+const filler = new Set(['г', '.', 'примерно', 'предварительно', 'порта', 'нпз', 'города', 'также', 'возможно', 'скорее', 'всего']);
+const destMarkers = [
+  ['в', 'сторону'], ['в', 'направлении'], ['по', 'направлению'], ['курсом', 'в', 'направлении'],
+  ['курс', 'примерно', 'на'], ['курсом', 'на'], ['курс', 'на'], ['далее', 'примерно', 'на'], ['далее', 'на'],
+  ['дальше', 'на'], ['летящие', 'на'], ['летят', 'на'], ['на'],
+];
+const stop = new Set(['.', '\n', ';', '!', '?', '-', 'далее', 'дальше', 'курс', 'курсом', 'возможно', 'с', 'со', 'от', 'на', 'в', 'по']);
+const originMarkers = [['со', 'стороны'], ['стороны'], ['от']];
+const towardsUs = [['в', 'вашем', 'направлении'], ['по', 'вашему', 'направлению'], ['курс', 'на', 'вас'], ['к', 'вам'], ['в', 'вашу', 'сторону'], ['в', 'нашем', 'направлении'], ['в', 'нашу', 'сторону']];
+
+function matchSeq(tokens, i, seq) {
+  return seq.every((word, k) => tokens[i + k]?.word === word) ? i + seq.length : -1;
+}
+
+export function parseTrack(text) {
+  const body = text.split(signature)[0];
+  const lower = norm(body);
+  if (body.length > 450 || !/бпла|бплв|беспилот|ракет|пкр|цел[ьи]/.test(lower)) return null;
+  if (/^(ожидаем|за прошедш|с \d|в результате)|уничтожен|погиб|шар/.test(lower.trim())) return null;
+  const tokens = tokenize(body);
+  const allowAdjectives = /област|кра[йяею]|округ/.test(lower);
+  const contextRegions = new Set();
+  for (let i = 0; i < tokens.length; i++) {
+    const found = placeAt(tokens, i, new Set(), allowAdjectives);
+    if (found?.place?.kind === 'region') contextRegions.add(found.place.region);
+  }
+
+  const located = []; // places not inside a direction phrase
+  const destinations = [];
+  let origin = null;
+  let originBearing = null;
+  let heading = null;
+  let towardsPosition = false;
+  for (let i = 0; i < tokens.length;) {
+    const us = towardsUs.map(seq => matchSeq(tokens, i, seq)).find(end => end > 0);
+    if (us) { towardsPosition = true; i = us; continue; }
+    const originEnd = originMarkers.map(seq => matchSeq(tokens, i, seq)).find(end => end > 0);
+    if (originEnd) {
+      let j = originEnd;
+      while (filler.has(tokens[j]?.word) || tokens[j]?.word === 'акватории') j++;
+      const found = placeAt(tokens, j, contextRegions, allowAdjectives);
+      if (found?.place && !origin) { origin = found.place; i = found.end; continue; }
+    }
+    if (tokens[i].word === 'с' || tokens[i].word === 'со') {
+      const from = readCompass(tokens, i + 1, compassFrom);
+      if (from) { originBearing ??= from.bearing; i = from.end; continue; }
+    }
+    const destEnd = destMarkers.map(seq => matchSeq(tokens, i, seq)).find(end => end > 0);
+    if (destEnd) {
+      let j = destEnd;
+      while (filler.has(tokens[j]?.word)) j++;
+      const bearing = readCompass(tokens, j, compass);
+      if (bearing) { heading ??= bearing.bearing; i = bearing.end; continue; }
+      // The first known place of the list; unknown villages before it are skipped
+      // ("в сторону Навля, Брянск", "в сторону примерно Ува, Удмуртская Республика").
+      let found = null;
+      for (let k = j; k < tokens.length && k < j + 8; k++) {
+        if (stop.has(tokens[k].word)) break;
+        found = placeAt(tokens, k, contextRegions, allowAdjectives);
+        if (found?.place) break;
+        found = null;
+      }
+      if (found?.place) {
+        destinations.push(found.place);
+        // Skip the rest of the list ("в сторону Луга, Толмачёво, Ленинградская область").
+        i = found.end;
+        while (i < tokens.length && (tokens[i].word === ',' || tokens[i].word === '/' || tokens[i].word === 'и')) {
+          const more = placeAt(tokens, i + 1, contextRegions, allowAdjectives);
+          if (!more) break;
+          i = more.end;
+        }
+        continue;
+      }
+    }
+    const found = placeAt(tokens, i, contextRegions, allowAdjectives);
+    if (found) {
+      if (found.place) located.push(found.place);
+      i = found.end;
+    } else i++;
+  }
+
+  const rank = { city: 0, district: 1, region: 2, area: 3 };
+  const position = [...located].sort((a, b) => rank[a.kind] - rank[b.kind])[0] ?? null;
+  const points = [];
+  const push = (place, approximate = place.kind === 'region' || place.kind === 'area') => {
+    const last = points.at(-1);
+    const point = { name: place.name, lat: place.lat, lon: place.lon, region: place.region ?? null, approximate };
+    // A region is anchored at its capital: "Омская область → Омск" is one point, keep the town.
+    if (last && Math.abs(last.lat - place.lat) < 0.01 && Math.abs(last.lon - place.lon) < 0.01) {
+      if (last.approximate && !approximate) points[points.length - 1] = point;
+      return;
+    }
+    points.push(point);
+  };
+  const base = position ?? destinations[0];
+  if (origin) push(origin);
+  else if (originBearing !== null && base) push({ name: null, ...offset(base, originBearing, headingKm) }, true);
+  // A whole region as the position adds nothing when a town of that region is named.
+  const vague = position?.kind === 'region' && [origin, ...destinations].some(place => place?.region === position.region);
+  if (position && !vague && (destinations.length || heading !== null || origin || originBearing !== null || towardsPosition)) push(position);
+  for (const place of destinations) push(place);
+  let headed = false;
+  if (heading !== null && points.length === 1 && destinations.length) {
+    // "на юго-восток в сторону Омска" from somewhere in the region: arrive from the opposite side.
+    points.unshift({ name: null, ...offset(points[0], (heading + 180) % 360, headingKm), region: null, approximate: true });
+  } else if (heading !== null && points.length && !destinations.length) {
+    // A compass heading is drawn only when the post names no destination.
+    push({ name: null, ...offset(points.at(-1), heading, headingKm) }, true);
+    headed = true;
+  }
+  if (points.length < 2) return null;
+
+  const numbers = [...lower.matchAll(/(?:от|более|до|ещ[её])?\s*(\d{1,3})\s*(?:до\s*(\d{1,3})\s*)?(?:ед|единиц|бпла|бплв|штук|ракет|пкр)/g)]
+    .map(match => Number(match[2] ?? match[1]));
+  return {
+    kind: /реактивн/.test(lower) ? 'jet' : /ракет|пкр|нептун|фламинго|крылат/.test(lower) ? 'missile' : 'uav',
+    count: numbers.length ? Math.max(...numbers) : null,
+    mass: /массов|групп|много/.test(lower),
+    heading: headed,
+    points: points.map(({ name, lat, lon, region, approximate }) => ({
+      name, lat: Math.round(lat * 1000) / 1000, lon: Math.round(lon * 1000) / 1000, region: region ?? null, approximate,
+    })),
+  };
+}
+
+// posts: [{ channel, id, time, text }]. Channels repost each other, so the same route seen within
+// 20 minutes is kept once (the earliest post wins).
+export function extractTracks(posts, now) {
+  const tracks = [];
+  for (const post of posts
+    .filter(post => Number.isInteger(post.id) && post.time >= now - trackAge && post.time <= now + 60_000)
+    .sort((a, b) => a.time - b.time || a.id - b.id)) {
+    const track = parseTrack(post.text);
+    if (!track) continue;
+    const route = track.points.map(point => point.lat + ',' + point.lon).join(';');
+    if (tracks.some(other => other.route === route && post.time - other.at < 20 * 60_000)) continue;
+    const text = post.text.split(signature)[0].trim().slice(0, 300);
+    tracks.push({ route, at: post.time, channel: post.channel ?? 'radarrussiia', postId: post.id,
+      time: new Date(post.time).toISOString(), ...track, text });
+  }
+  return tracks.map(({ route, at, ...track }) => track);
+}

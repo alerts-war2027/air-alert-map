@@ -35,6 +35,27 @@ map.attributionControl.addAttribution('<a href="https://www.openstreetmap.org/co
 map.createPane('basemap').style.zIndex = '240';
 map.createPane('districts').style.zIndex = '410';
 const districtLayer = L.layerGroup().addTo(map);
+map.createPane('tracks').style.zIndex = '450';
+const trackLayer = L.layerGroup().addTo(map);
+const trackLayers = new Map();
+// Validated pair for the dark map (dataviz validate_palette.js): amber drones, magenta missiles/jets.
+const trackColors = { uav: '#c98a22', jet: '#e0559a', missile: '#e0559a' };
+const trackNames = { uav: 'БпЛА', jet: 'Реактивні БпЛА', missile: 'Ракети' };
+const trackChannels = ['radarrussiia', 'locatorru', 'vrv_radar', 'radar_peterburg', 'radar_rostov', 'radar_kaluga', 'Radar_Orel', 'radar_omskkk'];
+// Own simple silhouettes, nose up; rotated to the course on the map.
+const trackIcons = {
+  uav: '<path d="M12 2.5 13.3 9 21.5 17.5V19.5L13.3 16V19.5L15.5 21.5H8.5L10.7 19.5V16L2.5 19.5V17.5L10.7 9Z"/>',
+  jet: '<path d="M12 1.5C12.9 3 13.2 5 13.2 7.5L19.5 15.5V17.5L13.2 14V19L15 21V22.5L12 21.5 9 22.5V21L10.8 19V14L4.5 17.5V15.5L10.8 7.5C10.8 5 11.1 3 12 1.5Z"/>',
+  missile: '<path d="M12 1C13.3 2.6 13.6 4.6 13.6 6.5V16.5L16.5 20.5V22H13.6V20.5H10.4V22H7.5V20.5L10.4 16.5V6.5C10.4 4.6 10.7 2.6 12 1Z"/>',
+};
+for (const node of document.querySelectorAll('[data-track-icon]')) {
+  node.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" style="fill:' + trackColors[node.dataset.trackIcon] + '">'
+    + trackIcons[node.dataset.trackIcon] + '</svg>';
+}
+const compassNames = ['північ', 'північний схід', 'схід', 'південний схід', 'південь', 'південний захід', 'захід', 'північний захід'];
+const compassShort = ['Пн', 'Пн-Сх', 'Сх', 'Пд-Сх', 'Пд', 'Пд-Зх', 'Зх', 'Пн-Зх'];
+let showTracks = true;
+let trackSignature;
 const basemapRenderer = L.canvas({ pane: 'basemap', padding: 0.25 });
 const cityLabels = L.layerGroup();
 for (const [name, lat, lon] of [
@@ -260,6 +281,201 @@ alertsToggle.onclick = () => {
   alertsToggle.setAttribute('aria-expanded', String(expanded));
   alertsToggle.textContent = expanded ? 'Згорнути' : 'Показати';
 };
+function toRad(degrees) { return degrees * Math.PI / 180; }
+
+function distanceKm(a, b) {
+  const h = Math.sin(toRad(b.lat - a.lat) / 2) ** 2
+    + Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(toRad(b.lon - a.lon) / 2) ** 2;
+  return 6371 * 2 * Math.asin(Math.sqrt(h));
+}
+
+function courseDeg(a, b) {
+  const y = Math.sin(toRad(b.lon - a.lon)) * Math.cos(toRad(b.lat));
+  const x = Math.cos(toRad(a.lat)) * Math.sin(toRad(b.lat))
+    - Math.sin(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.cos(toRad(b.lon - a.lon));
+  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+}
+
+const sector = degrees => Math.round(degrees / 45) % 8;
+
+// Route figures derived once per track: length along the line, overall course, regions at both ends.
+function routeStats(track) {
+  const { points } = track;
+  let km = 0;
+  for (let i = 1; i < points.length; i++) km += distanceKm(points[i - 1], points[i]);
+  const course = courseDeg(points[0], points.at(-1));
+  const from = points.find(point => point.region)?.region ?? null;
+  const to = [...points].reverse().find(point => point.region)?.region ?? null;
+  // A bare compass heading has no destination region.
+  return { km: Math.round(km), course: Math.round(course) % 360, from, to: track.heading ? null : to };
+}
+
+function trackTitle(track) {
+  const names = track.points.map(point => point.name).filter(Boolean);
+  const title = names.length ? names.join(' → ') : 'Напрямок руху';
+  return track.heading ? title + ' ↗' : title;
+}
+
+function trackSummary(track) {
+  const parts = [trackNames[track.kind]];
+  if (track.count) parts.push(track.count + ' од.');
+  else if (track.mass) parts.push('група');
+  if (track.points.some(point => point.approximate)) parts.push('приблизно');
+  return parts.join(' · ');
+}
+
+function trackPopup(track) {
+  const body = element('div');
+  const stats = routeStats(track);
+  body.append(element('strong', '', trackTitle(track)), element('span', 'popup-state', trackSummary(track)));
+  body.append(element('span', 'popup-state', 'Курс: ' + compassNames[sector(stats.course)] + ' (' + stats.course + '°) · '
+    + (track.heading ? 'показано ' : 'відрізок ') + '≈' + stats.km + ' км'));
+  if (stats.from && stats.to && stats.from !== stats.to) {
+    body.append(element('span', 'popup-state', 'Регіони: ' + label(stats.from) + ' → ' + label(stats.to)));
+  }
+  const minutes = Math.max(0, Math.round((Date.now() - track.time) / 60_000));
+  body.append(element('span', 'popup-state', 'Повідомлення: ' + dateTime.format(track.time) + ' · Київ (' + minutes + ' хв тому)'));
+  if (track.text) body.append(element('span', 'popup-state track-text', track.text));
+  const link = element('a', 'popup-state telegram-post', 'Допис @' + track.channel);
+  link.href = 'https://t.me/' + track.channel + '/' + track.postId;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  body.append(link);
+  if (track.points.some(point => point.approximate)) {
+    body.append(element('span', 'popup-state', 'Пунктир — точку визначено приблизно (регіон, море або курс).'));
+  }
+  return body;
+}
+
+function visibleTracks() {
+  return showTracks && country !== 'UA' && feeds.RU.status === 'fresh' ? feeds.RU.tracks ?? [] : [];
+}
+
+function renderTracks() {
+  const now = Date.now();
+  const shown = visibleTracks();
+  // Opacity follows age, so redraw at least every few minutes.
+  const signature = JSON.stringify([shown.map(track => track.channel + '/' + track.postId), Math.floor(now / 300_000)]);
+  if (signature === trackSignature) return;
+  trackSignature = signature;
+  trackLayer.clearLayers();
+  trackLayers.clear();
+  for (const track of shown) {
+    const age = now - track.time;
+    const opacity = age < 1_800_000 ? 0.95 : age < 5_400_000 ? 0.7 : 0.45;
+    const color = trackColors[track.kind];
+    const latLngs = track.points.map(({ lat, lon }) => L.latLng(lat, lon < 0 ? lon + 360 : lon));
+    const approximate = track.points.some(point => point.approximate);
+    const group = L.featureGroup();
+    L.polyline(latLngs, {
+      pane: 'tracks', color, opacity, weight: track.mass || track.count > 3 ? 3.5 : 2.5,
+      dashArray: approximate ? '7 6' : null, lineCap: 'round',
+    }).addTo(group);
+    L.circleMarker(latLngs[0], {
+      pane: 'tracks', radius: 3, color, opacity, fillColor: color, fillOpacity: opacity, weight: 1,
+    }).addTo(group);
+    // Rhumb direction on the Mercator plane is the same at every zoom level.
+    const from = map.project(latLngs.at(-2), 6);
+    const to = map.project(latLngs.at(-1), 6);
+    const angle = Math.atan2(to.x - from.x, from.y - to.y) * 180 / Math.PI;
+    L.marker(latLngs.at(-1), {
+      pane: 'tracks', keyboard: false, opacity,
+      icon: L.divIcon({
+        className: 'track-head',
+        html: '<svg viewBox="0 0 24 24" aria-hidden="true" style="transform:rotate(' + angle.toFixed(1) + 'deg);fill:'
+          + color + '">' + trackIcons[track.kind] + '</svg>',
+        iconSize: [26, 26],
+      }),
+    }).addTo(group);
+    group.bindTooltip(trackTitle(track) + ' · ' + startedAt(track.time), { sticky: true });
+    group.bindPopup(() => trackPopup(track), { maxHeight: 260 });
+    group.addTo(trackLayer);
+    trackLayers.set(track.channel + '/' + track.postId, group);
+  }
+}
+
+function bars(rows, total) {
+  const box = element('div', 'bars');
+  for (const { name, count, title } of rows) {
+    const row = element('div', 'bar-row');
+    row.title = title ?? name + ': ' + count;
+    const track = element('span', 'bar-track');
+    const fill = element('span', 'bar-fill');
+    fill.style.width = (count ? Math.max(4, Math.round(count / total * 100)) : 0) + '%';
+    track.append(fill);
+    row.append(element('span', 'bar-name', name), track, element('span', 'bar-value', String(count)));
+    box.append(row);
+  }
+  return box;
+}
+
+function topCounts(values, limit) {
+  const counts = new Map();
+  for (const value of values) if (value) counts.set(value, (counts.get(value) ?? 0) + 1);
+  return [...counts].sort((a, b) => b[1] - a[1] || label(a[0]).localeCompare(label(b[0]), 'uk')).slice(0, limit);
+}
+
+// Summary of the last 3 hours of tracks: what flies, where to, which course dominates, when.
+function trackAnalytics(rows) {
+  const stats = rows.map(routeStats);
+  const section = element('section', 'group analytics');
+  section.append(element('h3', '', 'Аналітика маршрутів · 3 год'));
+  const tiles = element('div', 'stat-tiles');
+  const drones = rows.filter(track => track.kind === 'uav').length;
+  const declared = rows.reduce((sum, track) => sum + (track.count ?? 0), 0);
+  for (const [value, caption] of [
+    [rows.length, 'маршрутів'],
+    [drones + ' / ' + (rows.length - drones), 'БпЛА / ракети й реактивні'],
+    [declared ? '≥ ' + declared : '—', 'одиниць названо в дописах'],
+  ]) {
+    const tile = element('div', 'stat-tile');
+    tile.append(element('b', '', String(value)), element('small', '', caption));
+    tiles.append(tile);
+  }
+  section.append(tiles);
+
+  const x = stats.reduce((sum, stat) => sum + Math.sin(toRad(stat.course)), 0);
+  const y = stats.reduce((sum, stat) => sum + Math.cos(toRad(stat.course)), 0);
+  const agreement = Math.hypot(x, y) / stats.length;
+  const mean = Math.round((Math.atan2(x, y) * 180 / Math.PI + 360) % 360) % 360;
+  section.append(element('p', 'analytics-line', agreement > 0.5
+    ? 'Переважний курс: ' + compassNames[sector(mean)] + ' (' + mean + '°)'
+    : 'Курси різні, переважного напрямку немає'));
+  const sectors = compassShort.map((name, index) => ({ name, count: stats.filter(stat => sector(stat.course) === index).length }))
+    .filter(row => row.count);
+  section.append(bars(sectors, rows.length));
+
+  const targets = topCounts(stats.map(stat => stat.to), 5);
+  if (targets.length) {
+    section.append(element('p', 'analytics-line', 'Куди прямують (регіон кінцевої точки)'));
+    section.append(bars(targets.map(([code, count]) => ({ name: label(code), count })), rows.length));
+  }
+  const origins = topCounts(stats.map(stat => stat.from), 3);
+  if (origins.length) {
+    section.append(element('p', 'analytics-line', 'Звідки: ' + origins.map(([code, count]) => label(code) + ' (' + count + ')').join(', ')));
+  }
+
+  // Half-hour slots aligned to :00 and :30; the last one is still running.
+  const now = Math.ceil(Date.now() / 1_800_000) * 1_800_000;
+  const slots = [5, 4, 3, 2, 1, 0].map(index => {
+    const end = now - index * 1_800_000;
+    const start = end - 1_800_000;
+    const count = rows.filter(track => track.time > start && track.time <= end).length;
+    return { name: 'з ' + time.format(start), count, title: time.format(start) + '–' + time.format(end) + ' (Київ): ' + count };
+  });
+  section.append(element('p', 'analytics-line', 'Активність по 30 хв (Київ)'));
+  section.append(bars(slots, Math.max(1, ...slots.map(slot => slot.count))));
+  section.append(element('p', 'empty', 'Оцінка за текстами публічних каналів; пунктирні (приблизні) маршрути враховано.'));
+  return section;
+}
+
+function focusTrack(key) {
+  const group = trackLayers.get(key);
+  if (!group) return;
+  map.fitBounds(group.getBounds(), { maxZoom: 7, padding: [60, 60] });
+  group.openPopup(group.getBounds().getCenter());
+}
+
 function render() {
   for (const [code, layer] of regions) layer.setStyle(regionStyle(code));
   renderDistricts();
@@ -296,7 +512,10 @@ function render() {
     groups.push({ id, rows, status: feed.status });
   }
   document.getElementById('total').textContent = hasFresh ? activeCount : '—';
-  const signature = JSON.stringify(groups);
+  renderTracks();
+  const trackRows = [...visibleTracks()].reverse();
+  const signature = JSON.stringify([groups, trackRows.map(track => track.channel + '/' + track.postId),
+    showTracks && country !== 'UA', Math.floor(Date.now() / 300_000)]);
   if (signature === listSignature) return;
   listSignature = signature;
   const focusedCode = list.contains(document.activeElement) ? document.activeElement.dataset.code : null;
@@ -328,6 +547,31 @@ function render() {
     }
     list.append(group);
   }
+  if (showTracks && country !== 'UA') {
+    const group = element('section', 'group');
+    group.append(element('h3', '', 'Рух БпЛА · 3 год'));
+    if (!trackRows.length) {
+      group.append(element('p', 'empty', feeds.RU.status === 'fresh'
+        ? 'За останні 3 години канал не повідомляв напрямків руху.'
+        : 'Актуальні дані джерела недоступні.'));
+    }
+    for (const track of trackRows) {
+      const button = element('button', 'alert-row');
+      button.type = 'button';
+      button.onclick = () => focusTrack(track.channel + '/' + track.postId);
+      const line = element('span');
+      line.append(element('b', '', trackTitle(track)), element('small', '', trackSummary(track)));
+      const swatch = element('i', 'swatch track');
+      swatch.style.setProperty('--status', trackColors[track.kind]);
+      button.append(swatch, line);
+      const at = element('span', 'entry-time', startedAt(track.time));
+      at.title = dateTime.format(track.time) + ' · Київ';
+      button.append(at);
+      group.append(button);
+    }
+    list.append(group);
+    if (trackRows.length) list.append(trackAnalytics(trackRows));
+  }
   list.scrollTop = scrollTop;
   if (focusedCode) list.querySelector('[data-code="' + focusedCode + '"]')?.focus({ preventScroll: true });
 }
@@ -346,6 +590,13 @@ document.querySelectorAll('[data-country]').forEach(button => {
 document.getElementById('zoom-in').onclick = () => map.zoomIn(0.75);
 document.getElementById('zoom-out').onclick = () => map.zoomOut(0.75);
 document.getElementById('reset').onclick = fitView;
+const tracksToggle = document.getElementById('tracks-toggle');
+tracksToggle.onclick = () => {
+  showTracks = !showTracks;
+  tracksToggle.setAttribute('aria-pressed', String(showTracks));
+  map.closePopup();
+  render();
+};
 document.getElementById('sources-button').onclick = () => document.getElementById('sources').showModal();
 
 function parseTime(value) {
@@ -353,13 +604,13 @@ function parseTime(value) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function update(id, updated, entries, stale = false, reports) {
+function update(id, updated, entries, stale = false, reports, tracks) {
   if (!updated) throw new Error('Missing source timestamp');
   if (stale || Date.now() - updated > maxFeedAge || updated < feeds[id].updated) {
     failure(id);
     return;
   }
-  feeds[id] = { updated, entries, reports, status: 'fresh' };
+  feeds[id] = { updated, entries, reports, tracks, status: 'fresh' };
   render();
 }
 
@@ -414,6 +665,31 @@ function isRussianRegion(code) {
   return typeof code === 'string' && code.startsWith('RU-') && Object.hasOwn(russia, code.slice(3));
 }
 
+// Older Worker versions have no "tracks"; every field is checked before it reaches the map.
+function readTracks(value) {
+  if (!Array.isArray(value)) return [];
+  const coordinate = (number, limit) => typeof number === 'number' && Math.abs(number) <= limit;
+  return value.flatMap(track => {
+    const time = parseTime(track?.time);
+    if (!time || !Number.isSafeInteger(track.postId) || track.postId <= 0 || !Object.hasOwn(trackColors, track.kind)) return [];
+    const channel = track.channel === undefined ? 'radarrussiia' : trackChannels.includes(track.channel) ? track.channel : null;
+    if (!channel) return [];
+    if (!Array.isArray(track.points) || track.points.length < 2) return [];
+    const points = track.points.filter(point => coordinate(point?.lat, 90) && coordinate(point?.lon, 180)).map(point => ({
+      lat: point.lat, lon: point.lon, approximate: point.approximate === true,
+      region: typeof point.region === 'string' && (isRussianRegion(point.region) || Object.hasOwn(ukraine, point.region)) ? point.region : null,
+      name: typeof point.name === 'string' ? point.name.slice(0, 80) : null,
+    }));
+    if (points.length !== track.points.length) return [];
+    return [{
+      postId: track.postId, channel, time, kind: track.kind, points,
+      count: Number.isSafeInteger(track.count) && track.count > 0 ? track.count : null,
+      mass: track.mass === true, heading: track.heading === true,
+      text: typeof track.text === 'string' ? track.text.slice(0, 300) : '',
+    }];
+  });
+}
+
 async function refreshRussia() {
   if (!telegramEndpoint) {
     failure('RU');
@@ -435,7 +711,7 @@ async function refreshRussia() {
       });
     }
     const reports = new Set(body.reports.filter(isRussianRegion));
-    update('RU', updated, entries, false, reports);
+    update('RU', updated, entries, false, reports, readTracks(body.tracks));
   } catch {
     failure('RU');
   } finally {
