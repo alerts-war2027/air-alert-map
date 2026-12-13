@@ -2,7 +2,7 @@
 // Samples are real @radarrussiia posts (October 2025 – December 2026).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseTrack, extractTracks, trackAge } from './drones.mjs';
+import { parseTrack, extractTracks, trackAge, readCount } from './drones.mjs';
 
 const route = text => parseTrack(text)?.points.map(point => point.name ?? '•');
 
@@ -90,4 +90,18 @@ test('only posts of the last three hours become tracks; signature is cut', () =>
   assert.equal(tracks[0].postId, 2);
   assert.equal(tracks[0].time, new Date(now - 10 * 60_000).toISOString());
   assert.ok(!tracks[0].text.includes('Радар'));
+});
+
+test('group size and count', () => {
+  const size = text => { const { countLabel, size } = readCount(text.toLowerCase()); return [countLabel, size]; };
+  assert.deepEqual(size('Кириши - От 30 до 60 БПЛА в вашем направлении'), ['30–60', 'mass']);
+  assert.deepEqual(size('массовый пролёт БПЛА более 50 единиц'), ['>50', 'mass']);
+  assert.deepEqual(size('пролёт 2 БПЛА в сторону Кингисепп'), ['2', 'several']);
+  assert.deepEqual(size('от 4 БПЛА на север'), ['≥4', 'several']);
+  assert.deepEqual(size('8 БПЛА, летящие на Сарапул'), ['8', 'group']);
+  assert.deepEqual(size('Фиксация группы БПЛА курс на восток'), [null, 'group']);
+  assert.deepEqual(size('Фиксации групп БПЛА в направлении'), [null, 'mass']);
+  assert.deepEqual(size('2 ракеты ПКР летят курсом на Тулу'), ['2', 'several']);
+  assert.deepEqual(size('единичные пролеты в сторону Ломоносов'), [null, 'single']);
+  assert.deepEqual(size('пролёт БПЛА на север, удаление 12 км'), [null, 'single']);
 });

@@ -54,6 +54,18 @@ for (const node of document.querySelectorAll('[data-track-icon]')) {
   node.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" style="fill:' + trackColors[node.dataset.trackIcon] + '">'
     + trackIcons[node.dataset.trackIcon] + '</svg>';
 }
+// How many fly together: icon size, formation and line weight grow with the group.
+const trackSizes = {
+  single: { name: 'одиночний або без кількості', icon: 22, weight: 2, formation: [[0, 0]] },
+  several: { name: 'кілька', icon: 30, weight: 2.8, formation: [[-5, 3], [5, -3]] },
+  group: { name: 'група', icon: 36, weight: 3.8, formation: [[0, -7], [-7, 5], [7, 5]] },
+  mass: { name: 'кілька груп / масовано', icon: 44, weight: 5, formation: [[0, -10], [-9, 1], [9, 1], [-4, 11], [4, 11]] },
+};
+for (const node of document.querySelectorAll('[data-track-group]')) {
+  node.innerHTML = '<svg viewBox="-6 -6 36 36" aria-hidden="true" style="fill:' + trackColors[node.dataset.trackGroup] + '">'
+    + [[0, -7], [-7, 5], [7, 5]].map(([dx, dy]) => '<g transform="translate(' + (12 + dx) + ' ' + (12 + dy) + ') scale(.62) translate(-12 -12)">'
+      + trackIcons[node.dataset.trackGroup] + '</g>').join('') + '</svg>';
+}
 const compassNames = ['північ', 'північний схід', 'схід', 'південний схід', 'південь', 'південний захід', 'захід', 'північний захід'];
 const compassShort = ['Пн', 'Пн-Сх', 'Сх', 'Пд-Сх', 'Пд', 'Пд-Зх', 'Зх', 'Пн-Зх'];
 let showTracks = true;
@@ -320,8 +332,9 @@ function trackTitle(track) {
 
 function trackSummary(track) {
   const parts = [trackNames[track.kind]];
-  if (track.count) parts.push(track.count + ' од.');
-  else if (track.mass) parts.push('група');
+  // "single" is only the default when a post gives no number, so it is not stated.
+  if (track.size !== 'single') parts.push(trackSizes[track.size].name);
+  if (track.countLabel) parts.push(track.countLabel + ' од.');
   if (track.points.some(point => point.approximate)) parts.push('приблизно');
   return parts.join(' · ');
 }
@@ -370,7 +383,7 @@ function renderTracks() {
     const approximate = track.points.some(point => point.approximate);
     const group = L.featureGroup();
     L.polyline(latLngs, {
-      pane: 'tracks', color, opacity, weight: track.mass || track.count > 3 ? 3.5 : 2.5,
+      pane: 'tracks', color, opacity, weight: trackSizes[track.size].weight,
       dashArray: approximate ? '7 6' : null, lineCap: 'round',
     }).addTo(group);
     L.circleMarker(latLngs[0], {
@@ -380,13 +393,19 @@ function renderTracks() {
     const from = map.project(latLngs.at(-2), 6);
     const to = map.project(latLngs.at(-1), 6);
     const angle = Math.atan2(to.x - from.x, from.y - to.y) * 180 / Math.PI;
+    const size = trackSizes[track.size];
+    // Several silhouettes in formation for groups; the badge with the number stays upright.
+    const scale = size.formation.length > 1 ? 0.62 : 1;
+    const shapes = size.formation.map(([dx, dy]) => '<g transform="translate(' + (12 + dx) + ' ' + (12 + dy) + ') scale(' + scale
+      + ') translate(-12 -12)">' + trackIcons[track.kind] + '</g>').join('');
+    const badge = track.countLabel || (track.size === 'group' || track.size === 'mass' ? 'гр' : '');
     L.marker(latLngs.at(-1), {
-      pane: 'tracks', keyboard: false, opacity,
+      pane: 'tracks', keyboard: false, opacity, zIndexOffset: size.icon * 10,
       icon: L.divIcon({
-        className: 'track-head',
-        html: '<svg viewBox="0 0 24 24" aria-hidden="true" style="transform:rotate(' + angle.toFixed(1) + 'deg);fill:'
-          + color + '">' + trackIcons[track.kind] + '</svg>',
-        iconSize: [26, 26],
+        className: 'track-head track-' + track.size,
+        html: '<svg viewBox="-6 -6 36 36" aria-hidden="true" style="transform:rotate(' + angle.toFixed(1) + 'deg);fill:'
+          + color + ';color:' + color + '">' + shapes + '</svg>' + (badge ? '<b class="track-count" style="--color:' + color + '">' + badge + '</b>' : ''),
+        iconSize: [size.icon, size.icon],
       }),
     }).addTo(group);
     group.bindTooltip(trackTitle(track) + ' · ' + startedAt(track.time), { sticky: true });
@@ -425,9 +444,11 @@ function trackAnalytics(rows) {
   const tiles = element('div', 'stat-tiles');
   const drones = rows.filter(track => track.kind === 'uav').length;
   const declared = rows.reduce((sum, track) => sum + (track.count ?? 0), 0);
+  const groups = rows.filter(track => track.size === 'group' || track.size === 'mass').length;
   for (const [value, caption] of [
     [rows.length, 'маршрутів'],
     [drones + ' / ' + (rows.length - drones), 'БпЛА / ракети й реактивні'],
+    [groups, 'груп і масованих прольотів'],
     [declared ? '≥ ' + declared : '—', 'одиниць названо в дописах'],
   ]) {
     const tile = element('div', 'stat-tile');
@@ -465,6 +486,10 @@ function trackAnalytics(rows) {
     const count = rows.filter(track => track.time > start && track.time <= end).length;
     return { name: 'з ' + time.format(start), count, title: time.format(start) + '–' + time.format(end) + ' (Київ): ' + count };
   });
+  const bySize = Object.entries(trackSizes).map(([key, { name }]) => ({ name, count: rows.filter(track => track.size === key).length }))
+    .filter(row => row.count);
+  section.append(element('p', 'analytics-line', 'Розмір груп'));
+  section.append(bars(bySize, rows.length));
   section.append(element('p', 'analytics-line', 'Активність по 30 хв (Київ)'));
   section.append(bars(slots, Math.max(1, ...slots.map(slot => slot.count))));
   section.append(element('p', 'empty', 'Оцінка за текстами публічних каналів; пунктирні (приблизні) маршрути враховано.'));
@@ -686,6 +711,9 @@ function readTracks(value) {
     return [{
       postId: track.postId, channel, time, kind: track.kind, points,
       count: Number.isSafeInteger(track.count) && track.count > 0 ? track.count : null,
+      countLabel: typeof track.countLabel === 'string' && /^[≥>]?\d{1,3}(?:–\d{1,3})?$/.test(track.countLabel) ? track.countLabel : null,
+      // Older Worker versions send only "mass".
+      size: Object.hasOwn(trackSizes, track.size) ? track.size : track.mass === true ? 'group' : 'single',
       mass: track.mass === true, heading: track.heading === true,
       text: typeof track.text === 'string' ? track.text.slice(0, 300) : '',
     }];

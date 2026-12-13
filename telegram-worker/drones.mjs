@@ -160,6 +160,32 @@ function matchSeq(tokens, i, seq) {
   return seq.every((word, k) => tokens[i + k]?.word === word) ? i + seq.length : -1;
 }
 
+// How many: "2 БПЛА" → 2, "от 4 БПЛА" → ≥4, "от 30 до 60" → 30–60, "более 50 единиц" → >50.
+// size: single (1), several (2–4), group (5–19 or "группа"), mass (20+, "массовый", "группы"/"групп").
+export function readCount(lower) {
+  let best = null;
+  for (const match of lower.matchAll(/(от|более|свыше|не менее|ещ[её])?\s*(\d{1,3})\s*(?:до\s*(\d{1,3})\s*)?(?:ед\.?|единиц[аы]?|бпла|бплв|беспилотник[а-я]*|штук|ракет[а-я]*|пкр|дрон[а-я]*)(?![а-я])/g)) {
+    const min = Number(match[2]);
+    const max = match[3] ? Number(match[3]) : null;
+    const prefix = match[1] ?? '';
+    const value = max ?? min;
+    if (min === 0 || value > 999) continue;
+    const label = max ? min + '–' + max : /от|не менее/.test(prefix) ? '≥' + min : /более|свыше/.test(prefix) ? '>' + min : String(min);
+    if (!best || value > best.count) best = { count: value, countLabel: label };
+  }
+  const groups = /групп[ыа]? (?:[а-я]+ )?бпла|групп бпла|массов|много/.test(lower) && !/группа бпла|группы бпла противника/.test(lower)
+    ? /массов|групп бпла|много/.test(lower) ? 'mass' : 'group' : null;
+  const group = /групп/.test(lower) ? 'group' : null;
+  const single = /единичн|одиночн|1 бпла/.test(lower);
+  // Plural "пролёты", "фиксации" without a number: more than one drone.
+  const plural = !single && /пролеты|фиксации/.test(lower) ? 'several' : null;
+  const fromCount = !best ? null : best.count >= 20 ? 'mass' : best.count >= 5 ? 'group' : best.count >= 2 ? 'several' : 'single';
+  const order = ['single', 'several', 'group', 'mass'];
+  const size = [fromCount ?? plural, groups, group, single ? 'single' : null, 'single']
+    .filter(Boolean).reduce((a, b) => (order.indexOf(b) > order.indexOf(a) ? b : a));
+  return { count: best?.count ?? null, countLabel: best?.countLabel ?? null, size };
+}
+
 export function parseTrack(text) {
   const body = text.split(signature)[0];
   const lower = norm(body);
@@ -258,12 +284,11 @@ export function parseTrack(text) {
   }
   if (points.length < 2) return null;
 
-  const numbers = [...lower.matchAll(/(?:от|более|до|ещ[её])?\s*(\d{1,3})\s*(?:до\s*(\d{1,3})\s*)?(?:ед|единиц|бпла|бплв|штук|ракет|пкр)/g)]
-    .map(match => Number(match[2] ?? match[1]));
+  const { count, countLabel, size } = readCount(lower);
   return {
     kind: /реактивн/.test(lower) ? 'jet' : /ракет|пкр|нептун|фламинго|крылат/.test(lower) ? 'missile' : 'uav',
-    count: numbers.length ? Math.max(...numbers) : null,
-    mass: /массов|групп|много/.test(lower),
+    count, countLabel, size,
+    mass: size === 'group' || size === 'mass',
     heading: headed,
     points: points.map(({ name, lat, lon, region, approximate }) => ({
       name, lat: Math.round(lat * 1000) / 1000, lon: Math.round(lon * 1000) / 1000, region: region ?? null, approximate,
