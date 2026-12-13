@@ -79,13 +79,15 @@ const statuses = new Map([
 export const maxAlertAge = 24 * 60 * 60 * 1000;
 const reportAge = 30 * 60 * 1000;
 const excluded = new Set([
-  'республика крым', 'крым', 'севастополь', 'г севастополь',
   'донецкая народная республика', 'днр', 'луганская народная республика', 'лнр',
   'запорожская область', 'херсонская область',
 ]);
 
 function findRegion(name) {
-  return codes.get(name.replace(/^(?:республика|г) /, ''));
+  const region = name.replace(/^(?:республика|г\.?) /, '');
+  if (region === 'крым' || region === 'автономная республика крым') return 'UA-43';
+  if (region === 'севастополь') return 'UA-40';
+  return codes.get(region);
 }
 
 // Short lines that name a district, a town or a remark ("Старорусский район",
@@ -146,7 +148,7 @@ export function summarizeNotices(posts, now) {
       // Retain only the administrative region. Localities and other text stay out of the feed.
       for (const line of lines) {
         const region = findRegion(line);
-        if (region) reports.add(region);
+        if (region?.startsWith('RU-')) reports.add(region);
       }
     }
     const notice = parseNotice(lines);

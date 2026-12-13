@@ -105,18 +105,22 @@ function element(tag, className, content) {
   return node;
 }
 
+const telegramUkraine = new Set(['UA-43', 'UA-40']);
+
 function regionState(code) {
-  const feed = feeds[code.slice(0, 2)];
   const district = districts.get(code);
+  const fromTelegram = telegramUkraine.has(district?.parent ?? code);
+  const feed = feeds[fromTelegram ? 'RU' : code.slice(0, 2)];
   const parentEntry = district ? feed.entries.get(district.parent) : null;
-  const localEntry = district && parentEntry?.districts.get(district.alertId);
+  const localEntry = district && parentEntry?.districts?.get(district.alertId);
+  const parentAlert = fromTelegram ? parentEntry : parentEntry?.whole;
   const entry = district
-    ? localEntry || (parentEntry?.whole && { ...parentEntry.whole, inherited: true })
+    ? localEntry || (parentAlert && { ...parentAlert, inherited: true })
     : feed.entries.get(code);
   const stale = feed.status === 'offline' || entry?.stale;
   if (stale) return { marker: 'unknown', note: 'Актуальний стан недоступний' };
   if (entry) return { entry, marker: entry.kind, delayed: feed.status === 'stale' };
-  if (district ? !district.alertId : code.startsWith('UA') && !ukraine[code]?.[0]) {
+  if (!fromTelegram && (district ? !district.alertId : code.startsWith('UA') && !ukraine[code]?.[0])) {
     return { marker: 'unknown', note: 'Джерело не охоплює регіон на цьому рівні' };
   }
   return {
@@ -129,7 +133,7 @@ function regionStyle(code) {
   const dim = country !== 'ALL' && !code.startsWith(country);
   const { entry, marker } = regionState(code);
   const active = !dim && marker !== 'unknown';
-  const partial = code.startsWith('UA') && entry && !entry.whole;
+  const partial = code.startsWith('UA') && !telegramUkraine.has(code) && entry && !entry.whole;
   const fillMarker = entry?.whole?.kind ?? marker;
   const fill = active && !partial;
   const report = !dim && feeds.RU.status === 'fresh' && feeds.RU.reports?.has(code);
@@ -282,7 +286,9 @@ function render() {
     clock.title = feed.updated ? 'Останні дані · ' + clockDateTime.format(feed.updated) + ' (' + zone + ')' : '';
 
     if (country !== 'ALL' && id !== country) continue;
-    const rows = [...feed.entries.keys()].map(code => ({ code, ...regionState(code) }))
+    const codes = [...feed.entries.keys()].filter(code => !telegramUkraine.has(code));
+    if (id === 'UA') codes.push(...telegramUkraine);
+    const rows = codes.map(code => ({ code, ...regionState(code) }))
       .filter(row => row.entry)
       .sort((a, b) => priority[b.entry.kind] - priority[a.entry.kind] || label(a.code).localeCompare(label(b.code), 'uk'));
     activeCount += rows.length;
@@ -422,7 +428,7 @@ async function refreshRussia() {
     if (updated && updated < feeds.RU.updated) throw new Error('Outdated Telegram snapshot');
     const entries = new Map();
     for (const alert of body.active) {
-      if (!isRussianRegion(alert.region) || !Object.hasOwn(priority, alert.state)) continue;
+      if ((!isRussianRegion(alert.region) && !telegramUkraine.has(alert.region)) || !Object.hasOwn(priority, alert.state)) continue;
       entries.set(alert.region, {
         kind: alert.state, since: parseTime(alert.since), last: parseTime(alert.last),
         postId: Number.isSafeInteger(alert.postId) && alert.postId > 0 ? alert.postId : null,
