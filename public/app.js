@@ -8,6 +8,10 @@ const colors = { air: '#f28479', missile: '#f28479', uav: '#f0b45e' };
 const names = { air: 'Повітряна тривога', missile: 'Ракетна небезпека', uav: 'Загроза БпЛА' };
 const priority = { uav: 1, air: 2, missile: 3 };
 const time = new Intl.DateTimeFormat('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit' });
+const moscowTime = new Intl.DateTimeFormat('uk-UA', { timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit' });
+const moscowDateTime = new Intl.DateTimeFormat('uk-UA', {
+  timeZone: 'Europe/Moscow', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+});
 const dateTime = new Intl.DateTimeFormat('uk-UA', {
   timeZone: 'Europe/Kyiv', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
 });
@@ -265,14 +269,17 @@ function render() {
   let hasFresh = false;
   for (const [id, feed] of Object.entries(feeds)) {
     const clock = document.getElementById('clock-' + id);
+    const zone = id === 'RU' ? 'МСК' : 'Київ';
+    const clockTime = id === 'RU' ? moscowTime : time;
+    const clockDateTime = id === 'RU' ? moscowDateTime : dateTime;
     clock.dataset.status = feed.status;
     clock.textContent = {
       loading: 'Завантаження',
-      fresh: time.format(feed.updated) + ' · Київ',
+      fresh: clockTime.format(feed.updated) + ' · ' + zone,
       stale: 'Оновлення затримується',
       offline: 'Немає зв’язку',
     }[feed.status];
-    clock.title = feed.updated ? 'Останні дані · ' + dateTime.format(feed.updated) + ' (Київ)' : '';
+    clock.title = feed.updated ? 'Останні дані · ' + clockDateTime.format(feed.updated) + ' (' + zone + ')' : '';
 
     if (country !== 'ALL' && id !== country) continue;
     const rows = [...feed.entries.keys()].map(code => ({ code, ...regionState(code) }))
