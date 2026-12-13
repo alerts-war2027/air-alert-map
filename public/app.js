@@ -109,9 +109,9 @@ function regionState(code) {
   const entry = district
     ? localEntry || (parentEntry?.whole && { ...parentEntry.whole, inherited: true })
     : feed.entries.get(code);
-  const stale = feed.status === 'stale' || feed.status === 'offline' || entry?.stale;
+  const stale = feed.status === 'offline' || entry?.stale;
   if (stale) return { marker: 'unknown', note: 'Актуальний стан недоступний' };
-  if (entry) return { entry, marker: entry.kind };
+  if (entry) return { entry, marker: entry.kind, delayed: feed.status === 'stale' };
   if (district ? !district.alertId : code.startsWith('UA') && !ukraine[code]?.[0]) {
     return { marker: 'unknown', note: 'Джерело не охоплює регіон на цьому рівні' };
   }
@@ -161,10 +161,10 @@ function renderDistricts() {
 map.on('zoomend', renderDistricts);
 
 function description(state) {
-  const { entry, note } = state;
+  const { entry, note, delayed } = state;
   if (!entry) return note;
   const scope = entry.inherited ? ' · оголошено по області' : entry.partial ? ' · частина регіону' : '';
-  return names[entry.kind] + scope;
+  return names[entry.kind] + scope + (delayed ? ' · останній відомий стан' : '');
 }
 
 function popup(code) {
@@ -263,17 +263,17 @@ function render() {
     clock.textContent = {
       loading: 'Завантаження',
       fresh: time.format(feed.updated) + ' · Київ',
-      stale: 'Немає актуальних даних',
+      stale: 'Оновлення затримується',
       offline: 'Немає зв’язку',
     }[feed.status];
-    clock.title = feed.status === 'fresh' ? 'Останні дані · ' + dateTime.format(feed.updated) + ' (Київ)' : '';
+    clock.title = feed.updated ? 'Останні дані · ' + dateTime.format(feed.updated) + ' (Київ)' : '';
 
     if (country !== 'ALL' && id !== country) continue;
     const rows = [...feed.entries.keys()].map(code => ({ code, ...regionState(code) }))
       .filter(row => row.entry)
       .sort((a, b) => priority[b.entry.kind] - priority[a.entry.kind] || label(a.code).localeCompare(label(b.code), 'uk'));
     activeCount += rows.length;
-    hasFresh ||= feed.status === 'fresh';
+    hasFresh ||= feed.status === 'fresh' || rows.length > 0;
     groups.push({ id, rows, status: feed.status });
   }
   document.getElementById('total').textContent = hasFresh ? activeCount : '—';
@@ -336,7 +336,11 @@ function parseTime(value) {
 
 function update(id, updated, entries, stale = false, reports) {
   if (!updated) throw new Error('Missing source timestamp');
-  feeds[id] = { updated, entries, reports, status: stale || Date.now() - updated > maxFeedAge ? 'stale' : 'fresh' };
+  if (stale || Date.now() - updated > maxFeedAge || updated < feeds[id].updated) {
+    failure(id);
+    return;
+  }
+  feeds[id] = { updated, entries, reports, status: 'fresh' };
   render();
 }
 
