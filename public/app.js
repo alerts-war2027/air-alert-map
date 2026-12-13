@@ -8,10 +8,6 @@ const colors = { air: '#f28479', missile: '#f28479', uav: '#f0b45e' };
 const names = { air: 'Повітряна тривога', missile: 'Ракетна небезпека', uav: 'Загроза БпЛА' };
 const priority = { uav: 1, air: 2, missile: 3 };
 const time = new Intl.DateTimeFormat('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit' });
-const moscowTime = new Intl.DateTimeFormat('uk-UA', { timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit' });
-const moscowDateTime = new Intl.DateTimeFormat('uk-UA', {
-  timeZone: 'Europe/Moscow', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
-});
 const dateTime = new Intl.DateTimeFormat('uk-UA', {
   timeZone: 'Europe/Kyiv', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
 });
@@ -99,6 +95,10 @@ let selectedRegion = null;
 let activeTooltip = null;
 let listSignature;
 const maxFeedAge = 180_000;
+// Last good Russian snapshot is kept in the browser and shown (marked as delayed, with its time) when the
+// Worker or Telegram does not answer, instead of an empty map. Older than 6 hours it is not shown.
+const keptSnapshotAge = 6 * 60 * 60_000;
+const hasData = feed => feed.status === 'fresh' || feed.status === 'stale';
 
 function fitView() {
   map.fitBounds(views[country], { paddingTopLeft: [14, 54], paddingBottomRight: [14, 42] });
@@ -179,7 +179,7 @@ function regionStyle(code) {
   const partial = code.startsWith('UA') && !telegramUkraine.has(code) && entry && !entry.whole;
   const fillMarker = entry?.whole?.kind ?? marker;
   const fill = active && !partial;
-  const report = !dim && feeds.RU.status === 'fresh' && feeds.RU.reports?.has(code);
+  const report = !dim && hasData(feeds.RU) && feeds.RU.reports?.has(code);
   const border = dim ? '#394849' : code.startsWith('UA') ? '#8aa28d' : '#596e70';
   return {
     color: report ? '#8dd7ed' : active ? colors[marker] : border,
@@ -233,7 +233,7 @@ function popup(code) {
     link.rel = 'noopener noreferrer';
     body.append(link);
   }
-  if (feeds.RU.status === 'fresh' && feeds.RU.reports?.has(code)) {
+  if (hasData(feeds.RU) && feeds.RU.reports?.has(code)) {
     body.append(element('span', 'popup-state', 'Є повідомлення про збиття БпЛА за останні 30 хв'));
   }
   if (state.entry?.areas?.length) {
@@ -378,7 +378,7 @@ function trackPopup(track) {
 }
 
 function allTracks() {
-  return showTracks && country !== 'UA' && feeds.RU.status === 'fresh' ? feeds.RU.tracks ?? [] : [];
+  return showTracks && country !== 'UA' && hasData(feeds.RU) ? feeds.RU.tracks ?? [] : [];
 }
 
 function visibleTracks() {
@@ -536,14 +536,15 @@ function render() {
   let hasFresh = false;
   for (const [id, feed] of Object.entries(feeds)) {
     const clock = document.getElementById('clock-' + id);
-    const zone = id === 'RU' ? 'МСК' : 'Київ';
-    const clockTime = id === 'RU' ? moscowTime : time;
-    const clockDateTime = id === 'RU' ? moscowDateTime : dateTime;
+    // All times on the site are Kyiv time, for both sources.
+    const zone = 'Київ';
+    const clockTime = time;
+    const clockDateTime = dateTime;
     clock.dataset.status = feed.status;
     clock.textContent = {
       loading: 'Завантаження',
       fresh: clockTime.format(feed.updated) + ' · ' + zone,
-      stale: 'Оновлення затримується',
+      stale: feed.updated ? 'Дані на ' + clockTime.format(feed.updated) + ' · ' + zone : 'Оновлення затримується',
       offline: 'Немає зв’язку',
     }[feed.status];
     clock.title = feed.updated ? 'Останні дані · ' + clockDateTime.format(feed.updated) + ' (' + zone + ')' : '';
@@ -763,6 +764,40 @@ function readTracks(value) {
   });
 }
 
+function parseRussia(body) {
+  if (body.channel !== 'radarrussiia' || !Array.isArray(body.active) || !Array.isArray(body.reports)) {
+    throw new Error('Invalid Telegram snapshot');
+  }
+  const entries = new Map();
+  for (const alert of body.active) {
+    if ((!isRussianRegion(alert.region) && !telegramUkraine.has(alert.region)) || !Object.hasOwn(priority, alert.state)) continue;
+    entries.set(alert.region, {
+      kind: alert.state, since: parseTime(alert.since), last: parseTime(alert.last),
+      postId: Number.isSafeInteger(alert.postId) && alert.postId > 0 ? alert.postId : null,
+    });
+  }
+  return {
+    updated: parseTime(body.updated), entries,
+    reports: new Set(body.reports.filter(isRussianRegion)), tracks: readTracks(body.tracks),
+  };
+}
+
+// Older data than what is shown, or too old, is ignored; anything else is shown as delayed.
+function keepStale(snapshot) {
+  if (!snapshot.updated || snapshot.updated <= feeds.RU.updated || Date.now() - snapshot.updated > keptSnapshotAge) return false;
+  feeds.RU = { ...snapshot, status: 'stale' };
+  return true;
+}
+
+function restoreRussia() {
+  try {
+    const body = JSON.parse(localStorage.getItem('ruSnapshot'));
+    if (body) keepStale(parseRussia(body));
+  } catch {
+    localStorage.removeItem('ruSnapshot');
+  }
+}
+
 async function refreshRussia() {
   if (!telegramEndpoint) {
     failure('RU');
@@ -770,21 +805,22 @@ async function refreshRussia() {
   }
   try {
     const body = await read(telegramEndpoint);
-    if (body.channel !== 'radarrussiia' || !Array.isArray(body.active) || !Array.isArray(body.reports)) {
-      throw new Error('Invalid Telegram snapshot');
+    const snapshot = parseRussia(body);
+    if (snapshot.updated && snapshot.updated < feeds.RU.updated) throw new Error('Outdated Telegram snapshot');
+    // The Worker answers with its last good data, marked stale, when Telegram does not respond.
+    if (body.stale === true) {
+      keepStale(snapshot);
+      failure('RU');
+      return;
     }
-    const updated = parseTime(body.updated);
-    if (updated && updated < feeds.RU.updated) throw new Error('Outdated Telegram snapshot');
-    const entries = new Map();
-    for (const alert of body.active) {
-      if ((!isRussianRegion(alert.region) && !telegramUkraine.has(alert.region)) || !Object.hasOwn(priority, alert.state)) continue;
-      entries.set(alert.region, {
-        kind: alert.state, since: parseTime(alert.since), last: parseTime(alert.last),
-        postId: Number.isSafeInteger(alert.postId) && alert.postId > 0 ? alert.postId : null,
-      });
+    update('RU', snapshot.updated, snapshot.entries, false, snapshot.reports, snapshot.tracks);
+    if (feeds.RU.status === 'fresh') {
+      try {
+        localStorage.setItem('ruSnapshot', JSON.stringify(body));
+      } catch {
+        // Storage full or disabled: the map still works, only without the fallback.
+      }
     }
-    const reports = new Set(body.reports.filter(isRussianRegion));
-    update('RU', updated, entries, false, reports, readTracks(body.tracks));
   } catch {
     failure('RU');
   } finally {
@@ -792,6 +828,7 @@ async function refreshRussia() {
   }
 }
 
+restoreRussia();
 render();
 refreshUkraine();
 refreshRussia();

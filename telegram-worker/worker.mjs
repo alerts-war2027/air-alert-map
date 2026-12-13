@@ -10,7 +10,7 @@ async function readPage(before, from = channel) {
   if (before) url.searchParams.set('before', before);
   const response = await fetch(url, { signal: AbortSignal.timeout(8_000) });
   if (!response.ok || !response.headers.get('Content-Type')?.includes('text/html')) {
-    throw new Error('Telegram preview is unavailable');
+    throw new Error('@' + from + ': HTTP ' + response.status);
   }
   const posts = [];
   const ids = [];
@@ -44,38 +44,66 @@ async function readPage(before, from = channel) {
   return { posts, oldestId: Math.min(...ids) };
 }
 
-// Other public channels: up to 2 preview pages each (1 for onePageChannels; Workers allow 50 subrequests), until posts are older than the track window.
-// A channel that fails or has nothing recent only drops its own tracks.
-async function readChannel(name, now) {
-  const posts = [];
+// Telegram throttles a Worker that re-reads 30+ preview pages every 45 seconds, and then the whole map
+// went blank. The isolate keeps what it has read between requests (no subrequests needed):
+// - @radarrussiia: only new pages are read until they overlap the posts already known;
+// - other channels: re-read at most every 2 minutes, and a failed read reuses posts up to 30 minutes old;
+// - the last good snapshot is returned (marked stale) when Telegram does not answer.
+const memory = { main: new Map(), channels: new Map(), snapshot: null };
+const channelRefresh = 2 * 60_000;
+const channelFallback = 30 * 60_000;
+const lastGoodKey = 'https://air-alert.internal/alerts-last';
+const lastGoodAge = 6 * 60 * 60; // seconds
+
+async function readMain(now) {
+  const known = memory.main;
+  const newestKnown = Math.max(0, ...known.keys());
+  const fresh = new Map();
   let before;
-  for (let page = 0; page < (onePageChannels.has(name) ? 1 : 2); page++) {
-    const batch = await readPage(before, name);
-    posts.push(...batch.posts);
-    if (batch.posts.some(post => post.time <= now - trackAge) || before === batch.oldestId) break;
+  for (let page = 0; page < 10; page++) {
+    const batch = await readPage(before);
+    for (const post of batch.posts) fresh.set(post.id, post);
+    if (batch.oldestId <= newestKnown || batch.posts.some(post => post.time <= now - maxAlertAge) || before === batch.oldestId) break;
     before = batch.oldestId;
   }
-  return posts;
+  const posts = new Map([...known, ...fresh].filter(([, post]) => post.time > now - maxAlertAge));
+  memory.main = posts;
+  return [...posts.values()];
+}
+
+// Other public channels: up to 2 preview pages each (1 for onePageChannels; Workers allow 50 subrequests),
+// until posts are older than the track window. A channel that fails only drops its own tracks.
+async function readChannel(name, now) {
+  const kept = memory.channels.get(name);
+  if (kept && now - kept.fetched < channelRefresh) return kept.posts;
+  try {
+    const posts = [];
+    let before;
+    for (let page = 0; page < (onePageChannels.has(name) ? 1 : 2); page++) {
+      const batch = await readPage(before, name);
+      posts.push(...batch.posts);
+      if (batch.posts.some(post => post.time <= now - trackAge) || before === batch.oldestId) break;
+      before = batch.oldestId;
+    }
+    memory.channels.set(name, { fetched: now, posts });
+    return posts;
+  } catch (error) {
+    if (kept && now - kept.fetched < channelFallback) return kept.posts;
+    throw error;
+  }
 }
 
 let snapshotRequest;
 async function readTelegram() {
-  const posts = new Map();
   const now = Date.now();
   const others = Promise.allSettled(trackChannels.filter(name => name !== channel).map(name => readChannel(name, now)));
-  let before;
-  for (let page = 0; page < 10; page++) {
-    const batch = await readPage(before);
-    for (const post of batch.posts) posts.set(post.id, post);
-    if (batch.posts.some(post => post.time <= now - maxAlertAge) || before === batch.oldestId) break;
-    before = batch.oldestId;
-  }
+  const posts = await readMain(now);
   const extra = (await others).flatMap(result => result.status === 'fulfilled' ? result.value : []);
   return {
-    updated: new Date().toISOString(),
+    updated: new Date(now).toISOString(),
     channel,
-    ...summarizeNotices([...posts.values()], now),
-    tracks: dropCleared(extractTracks([...posts.values(), ...extra], now), listClears([...posts.values(), ...extra])),
+    ...summarizeNotices(posts, now),
+    tracks: dropCleared(extractTracks([...posts, ...extra], now), listClears([...posts, ...extra])),
   };
 }
 
@@ -94,9 +122,24 @@ export default {
         headers: { ...headers, 'Cache-Control': 'public, max-age=' + pollInterval },
       });
       ctx.waitUntil(caches.default.put(cacheKey, response.clone()));
+      if (!memory.snapshot || Date.parse(memory.snapshot.updated) < Date.now() - 10 * 60_000) {
+        // Shared with other isolates, written at most every 10 minutes to save subrequests.
+        ctx.waitUntil(caches.default.put(lastGoodKey, Response.json(snapshot, {
+          headers: { 'Cache-Control': 'public, max-age=' + lastGoodAge },
+        })));
+      }
+      memory.snapshot = snapshot;
       return response;
-    } catch {
-      return Response.json({ error: 'Telegram preview unavailable' }, {
+    } catch (error) {
+      const detail = String(error?.message ?? error).slice(0, 200);
+      // The last good data, marked stale with its own time, is better than an empty map.
+      const last = memory.snapshot ?? await caches.default.match(lastGoodKey).then(hit => hit?.json()).catch(() => null);
+      if (last) {
+        return Response.json({ ...last, stale: true, error: detail }, {
+          headers: { ...headers, 'Cache-Control': 'no-store' },
+        });
+      }
+      return Response.json({ error: 'Telegram preview unavailable', detail }, {
         status: 502,
         headers: { ...headers, 'Cache-Control': 'no-store' },
       });
