@@ -339,20 +339,59 @@ export function parseTrack(text) {
 
 // posts: [{ channel, id, time, text }]. Channels repost each other, so the same route seen within
 // 20 minutes is kept once (the earliest post wins).
+const distanceKm = (a, b) => {
+  const rad = Math.PI / 180;
+  const h = Math.sin((b.lat - a.lat) * rad / 2) ** 2
+    + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin((b.lon - a.lon) * rad / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+};
+const sizeRank = { single: 0, several: 1, group: 2, mass: 3 };
+const mergeWindow = 10 * 60_000;
+const mergeKm = 30;
+
+// Drones often fly as several groups on the same course, so merging is strict: better two lines for one
+// group than one line for two groups. A report joins a track only when
+// - it comes from another channel (two posts of one channel are two groups or a new sighting),
+// - it is of the same kind, within 10 minutes, with start and end each within 30 km,
+// - the counts do not contradict: "3 БПЛА" and "5 БПЛА" are two groups; a report without a number fits any.
+function sameFlight(track, report) {
+  return track.kind === report.kind && Math.abs(track.at - report.at) <= mergeWindow
+    && !track.sources.some(source => source.channel === report.channel)
+    && (track.count == null || report.count == null || track.count === report.count)
+    && distanceKm(track.points[0], report.points[0]) <= mergeKm
+    && distanceKm(track.points.at(-1), report.points.at(-1)) <= mergeKm;
+}
+
+// Route precision: named towns beat region centres, so the most exact report draws the line.
+const precision = track => track.points.filter(point => !point.approximate).length;
+
 export function extractTracks(posts, now) {
   const tracks = [];
   for (const post of posts
     .filter(post => Number.isInteger(post.id) && post.time >= now - trackAge && post.time <= now + 60_000)
     .sort((a, b) => a.time - b.time || a.id - b.id)) {
-    const track = parseTrack(post.text);
-    if (!track) continue;
-    const route = track.points.map(point => point.lat + ',' + point.lon).join(';');
-    if (tracks.some(other => other.route === route && post.time - other.at < 20 * 60_000)) continue;
+    const parsed = parseTrack(post.text);
+    if (!parsed) continue;
+    const channel = post.channel ?? 'radarrussiia';
     const text = post.text.split(signature)[0].trim().slice(0, 300);
-    tracks.push({ route, at: post.time, channel: post.channel ?? 'radarrussiia', postId: post.id,
-      time: new Date(post.time).toISOString(), ...track, text });
+    const report = { at: post.time, channel, postId: post.id, ...parsed, text };
+    const same = tracks.find(other => sameFlight(other, report));
+    if (!same) {
+      tracks.push({ ...report, sources: [{ channel, postId: post.id }] });
+      continue;
+    }
+    // The same group from another channel: it confirms the route, it does not add drones.
+    same.sources.push({ channel, postId: post.id });
+    if (precision(report) > precision(same)) {
+      Object.assign(same, { points: report.points, heading: report.heading, channel, postId: post.id, text });
+    }
+    // Counts are not summed: two channels reporting "3 БПЛА" saw the same three.
+    if (same.count == null && report.count != null) Object.assign(same, { count: report.count, countLabel: report.countLabel });
+    if (sizeRank[report.size] > sizeRank[same.size]) same.size = report.size;
+    same.mass ||= report.mass;
+    same.at = Math.max(same.at, report.at); // the latest sighting keeps it fresh
   }
-  return tracks.map(({ route, at, ...track }) => track);
+  return tracks.map(({ at, ...track }) => ({ ...track, time: new Date(at).toISOString(), confirmations: track.sources.length }));
 }
 
 // A track ends when its threat is called off later: "Отбой ракетной опасности" in a region the

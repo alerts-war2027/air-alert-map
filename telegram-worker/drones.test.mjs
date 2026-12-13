@@ -157,3 +157,28 @@ test('"Оповещения и тревоги" and @RDFradar formats', () => {
   assert.equal(parseTrack('Наш чат-бот для приема оперативной информации о пролётах БПЛА и ракет противника:\nt.me//LPR1_alarm_bot'), null);
   assert.equal(parseTrack('Курская область и близлежащие \nАвиационно ракетно бомбовая опасность'), null);
 });
+
+test('one group from several channels merges; separate groups stay separate', () => {
+  const now = Date.parse('2026-12-13T12:00:00Z');
+  const at = minutes => now - minutes * 60_000;
+  const tracks = extractTracks([
+    { id: 1, time: at(30), channel: 'lpr1_Kursk_alarm', text: 'Курская область и далее в направлении Орёл\nОпасность по 3 БПЛА' },
+    { id: 2, time: at(27), channel: 'radarrussiia', text: 'Курская область - 3 БПЛА в сторону Орла' },
+    { id: 3, time: at(25), channel: 'Radar_Orel', text: 'Курская область - БПЛА в сторону Орла' },
+    // Another group on the same course: a different count.
+    { id: 4, time: at(26), channel: 'radar_kaluga', text: 'Курская область - 5 БПЛА в сторону Орла' },
+    // The same channel again: a second group or a new sighting, never folded away.
+    { id: 5, time: at(24), channel: 'radarrussiia', text: 'Курская область - 3 БПЛА в сторону Орла' },
+    // Another route.
+    { id: 6, time: at(24), channel: 'radar_tgn', text: 'Курская область - БПЛА в сторону Брянска' },
+  ], now);
+  const orel = tracks.filter(track => track.points.at(-1).name === 'Орёл');
+  assert.deepEqual(orel.map(track => [track.count, track.confirmations]), [[3, 3], [5, 1], [3, 1]]);
+  assert.deepEqual(orel[0].sources.map(source => source.channel), ['lpr1_Kursk_alarm', 'radarrussiia', 'Radar_Orel']);
+  assert.equal(tracks.find(track => track.points.at(-1).name === 'Брянск').confirmations, 1);
+  // Too far apart in time: two flights.
+  assert.equal(extractTracks([
+    { id: 1, time: at(40), channel: 'radarrussiia', text: 'Курская область - БПЛА в сторону Орла' },
+    { id: 2, time: at(20), channel: 'Radar_Orel', text: 'Курская область - БПЛА в сторону Орла' },
+  ], now).length, 2);
+});

@@ -71,6 +71,12 @@ for (const node of document.querySelectorAll('[data-track-group]')) {
 const compassNames = ['північ', 'північний схід', 'схід', 'південний схід', 'південь', 'південний захід', 'захід', 'північний захід'];
 const compassShort = ['Пн', 'Пн-Сх', 'Сх', 'Пд-Сх', 'Пд', 'Пд-Зх', 'Зх', 'Пн-Зх'];
 let showTracks = true;
+// Group-size filter: show only routes of at least this size. Remembered between visits.
+const sizeOrder = ['single', 'several', 'group', 'mass'];
+const sizeFilters = [
+  ['single', 'Усі'], ['several', 'Від 2'], ['group', 'Групи 5+'], ['mass', 'Масовані'],
+];
+let minSize = sizeOrder.includes(localStorage.getItem('minTrackSize')) ? localStorage.getItem('minTrackSize') : 'single';
 let trackSignature;
 const basemapRenderer = L.canvas({ pane: 'basemap', padding: 0.25 });
 const cityLabels = L.layerGroup();
@@ -337,6 +343,7 @@ function trackSummary(track) {
   // "single" is only the default when a post gives no number, so it is not stated.
   if (track.size !== 'single') parts.push(trackSizes[track.size].name);
   if (track.countLabel) parts.push(track.countLabel + ' од.');
+  if (track.sources.length > 1) parts.push('✓ ' + track.sources.length + ' канали');
   if (track.points.some(point => point.approximate)) parts.push('приблизно');
   return parts.join(' · ');
 }
@@ -353,19 +360,30 @@ function trackPopup(track) {
   const minutes = Math.max(0, Math.round((Date.now() - track.time) / 60_000));
   body.append(element('span', 'popup-state', 'Повідомлення: ' + dateTime.format(track.time) + ' · Київ (' + minutes + ' хв тому)'));
   if (track.text) body.append(element('span', 'popup-state track-text', track.text));
-  const link = element('a', 'popup-state telegram-post', 'Допис @' + track.channel);
-  link.href = 'https://t.me/' + track.channel + '/' + track.postId;
-  link.target = '_blank';
-  link.rel = 'noopener noreferrer';
-  body.append(link);
+  if (track.sources.length > 1) {
+    body.append(element('span', 'popup-state', 'Підтверджено ' + track.sources.length
+      + ' каналами: та сама група (≤10 хв, ≤30 км, кількість не суперечить), дрони не сумуються.'));
+  }
+  for (const source of track.sources) {
+    const link = element('a', 'popup-state telegram-post', 'Допис @' + source.channel);
+    link.href = 'https://t.me/' + source.channel + '/' + source.postId;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    body.append(link);
+  }
   if (track.points.some(point => point.approximate)) {
     body.append(element('span', 'popup-state', 'Пунктир — точку визначено приблизно (регіон, море або курс).'));
   }
   return body;
 }
 
-function visibleTracks() {
+function allTracks() {
   return showTracks && country !== 'UA' && feeds.RU.status === 'fresh' ? feeds.RU.tracks ?? [] : [];
+}
+
+function visibleTracks() {
+  const min = sizeOrder.indexOf(minSize);
+  return allTracks().filter(track => sizeOrder.indexOf(track.size) >= min);
 }
 
 function renderTracks() {
@@ -544,7 +562,7 @@ function render() {
   renderTracks();
   const trackRows = [...visibleTracks()].reverse();
   const signature = JSON.stringify([groups, trackRows.map(track => track.channel + '/' + track.postId),
-    showTracks && country !== 'UA', Math.floor(Date.now() / 300_000)]);
+    showTracks && country !== 'UA', minSize, allTracks().length, Math.floor(Date.now() / 300_000)]);
   if (signature === listSignature) return;
   listSignature = signature;
   const focusedCode = list.contains(document.activeElement) ? document.activeElement.dataset.code : null;
@@ -579,10 +597,29 @@ function render() {
   if (showTracks && country !== 'UA') {
     const group = element('section', 'group');
     group.append(element('h3', '', 'Рух БпЛА · 3 год'));
+    const filters = element('div', 'size-filter');
+    filters.setAttribute('role', 'group');
+    filters.setAttribute('aria-label', 'Розмір груп');
+    for (const [size, name] of sizeFilters) {
+      const chip = element('button', 'chip', name);
+      chip.type = 'button';
+      chip.setAttribute('aria-pressed', String(size === minSize));
+      chip.onclick = () => {
+        minSize = size;
+        localStorage.setItem('minTrackSize', size);
+        map.closePopup();
+        render();
+      };
+      filters.append(chip);
+    }
+    group.append(filters);
+    const hidden = allTracks().length - trackRows.length;
     if (!trackRows.length) {
-      group.append(element('p', 'empty', feeds.RU.status === 'fresh'
-        ? 'За останні 3 години канал не повідомляв напрямків руху.'
-        : 'Актуальні дані джерела недоступні.'));
+      group.append(element('p', 'empty', feeds.RU.status !== 'fresh' ? 'Актуальні дані джерела недоступні.'
+        : hidden ? 'Немає маршрутів такого розміру; ще ' + hidden + ' менших приховано фільтром.'
+          : 'За останні 3 години канали не повідомляли напрямків руху.'));
+    } else if (hidden) {
+      group.append(element('p', 'empty', 'Приховано фільтром: ' + hidden + '.'));
     }
     for (const track of trackRows) {
       const button = element('button', 'alert-row');
@@ -716,6 +753,10 @@ function readTracks(value) {
       countLabel: typeof track.countLabel === 'string' && /^[≥>]?\d{1,3}(?:–\d{1,3})?$/.test(track.countLabel) ? track.countLabel : null,
       // Older Worker versions send only "mass".
       size: Object.hasOwn(trackSizes, track.size) ? track.size : track.mass === true ? 'group' : 'single',
+      // Channels that reported this same group; older Worker versions send none.
+      sources: [{ channel, postId: track.postId }, ...(Array.isArray(track.sources) ? track.sources : [])
+        .filter(source => trackChannels.includes(source?.channel) && Number.isSafeInteger(source.postId) && source.postId > 0)]
+        .filter((source, i, all) => all.findIndex(other => other.channel === source.channel) === i).slice(0, 10),
       mass: track.mass === true, heading: track.heading === true,
       text: typeof track.text === 'string' ? track.text.slice(0, 300) : '',
     }];
